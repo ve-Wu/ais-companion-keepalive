@@ -14,8 +14,8 @@ const ST_DIR = process.env.ST_DIR || path.join(os.homedir(), 'SillyTavern');
 const ST_PORT = Number.parseInt(process.env.ST_PLUGIN_TEST_PORT || '18761', 10);
 const GATEWAY_PORT = Number.parseInt(process.env.AIS_GATEWAY_TEST_PORT || '41961', 10);
 const STANDALONE_ST_PORT = Number.parseInt(process.env.ST_STANDALONE_TEST_PORT || '18751', 10);
-const SERVICE_BIN = process.env.AIS_SERVICE_BINARY || path.join(ROOT, 'dist', 'windows-1.1.0', 'ais-service.exe');
-const EVIDENCE_PATH = path.join(ROOT, 'evidence', 'windows-st-plugin-1.1.0.json');
+const SERVICE_BIN = process.env.AIS_SERVICE_BINARY || path.join(ROOT, 'dist', 'windows-1.2.0', 'ais-service.exe');
+const EVIDENCE_PATH = path.join(ROOT, 'evidence', 'windows-st-plugin-1.2.0.json');
 
 const ST_HOST = `http://127.0.0.1:${ST_PORT}`;
 const GATEWAY_ORIGIN = `http://127.0.0.1:${GATEWAY_PORT}`;
@@ -526,8 +526,8 @@ async function runStandaloneRegression({ playwrightNodePath, chromiumPath, tmpBa
         });
 
         const parsed = JSON.parse(output.split(/\r?\n/).filter(Boolean).at(-1));
-        assert.equal(parsed.extension, '1.1.0');
-        assert.equal(parsed.companionVersion, '1.1.0');
+        assert.equal(parsed.extension, '1.2.0');
+        assert.equal(parsed.companionVersion, '1.2.0');
         assert.equal(parsed.configuredThroughUI, true);
         assert.equal(parsed.preservedOtherEndpoint, true);
         assert.equal(parsed.chunks?.at(-1), '本地响应🙂');
@@ -547,7 +547,7 @@ async function runStandaloneRegression({ playwrightNodePath, chromiumPath, tmpBa
 }
 
 async function main() {
-    assert(fs.existsSync(SERVICE_BIN), `v1.1.0 ais-service.exe not found at ${SERVICE_BIN}`);
+    assert(fs.existsSync(SERVICE_BIN), `v1.2.0 ais-service.exe not found at ${SERVICE_BIN}`);
     assert(fs.existsSync(path.join(ST_DIR, 'server.js')), `Real SillyTavern not found at ${ST_DIR}`);
 
     const { playwright, nodePathDir } = resolvePlaywrightInfo();
@@ -567,7 +567,7 @@ async function main() {
     assert.equal(
         preExistingWorkers.length,
         0,
-        `Refusing to run while existing v1.1.0 ais-service.exe PIDs are running: ${preExistingWorkers.join(', ')}`,
+        `Refusing to run while existing v1.2.0 ais-service.exe PIDs are running: ${preExistingWorkers.join(', ')}`,
     );
 
     await assertPortFree(ST_PORT, 'Plugin E2E ST');
@@ -637,7 +637,7 @@ async function main() {
     const evidence = {
         schema_version: 1,
         timestamp_utc: new Date().toISOString(),
-        version: '1.1.0',
+        version: '1.2.0',
         environment: {
             os: `${os.platform()} ${os.arch()}`,
             node_version: process.version,
@@ -690,7 +690,7 @@ async function main() {
         assert.equal(initialMetaRes.status, 200, 'Expected HTTP 200 from /api/plugins/ais-companion/meta');
         const initialMeta = await initialMetaRes.json();
         assert.equal(initialMeta.service, 'ais-companion-plugin');
-        assert.equal(initialMeta.version, '1.1.0');
+        assert.equal(initialMeta.version, '1.2.0');
         assert.equal(initialMeta.engine_installed, true);
         assert.equal(initialMeta.listen_port, GATEWAY_PORT);
         assert.equal(initialMeta.gateway_listening, true);
@@ -724,7 +724,7 @@ async function main() {
         await uiPage.locator('.mb-page-title').filter({ hasText: '首页' }).waitFor({ timeout: 15000 });
 
         const headerText = await uiPage.locator('.mb-masthead').innerText();
-        assert(headerText.includes('v1.1.0'), `Expected v1.1.0 in overview masthead, got: ${headerText}`);
+        assert(headerText.includes('v1.2.0'), `Expected v1.2.0 in overview masthead, got: ${headerText}`);
 
         const benchText = await uiPage.locator('.mb-control-bench').first().innerText();
         assert(
@@ -818,7 +818,7 @@ async function main() {
         await download.saveAs(downloadedFile);
         const diagRawText = fs.readFileSync(downloadedFile, 'utf8');
         const diagJson = JSON.parse(diagRawText);
-        assert.equal(diagJson.version, '1.1.0');
+        assert.equal(diagJson.version, '1.2.0');
         assert.equal(diagJson.listen_port, GATEWAY_PORT);
         assert(!diagRawText.includes(pairingKeyForAudit), 'Pairing key leaked in downloaded diagnostics JSON');
         assert(!diagRawText.includes('__Secure-1PSID'), 'Cookie marker leaked in downloaded diagnostics JSON');
@@ -1237,7 +1237,7 @@ async function main() {
         );
 
         // =====================================================================
-        // PHASE 3B — Standalone Mode Regression (scripts/st-test.cjs + v1.1.0 EXE)
+        // PHASE 3B — Standalone Mode Regression (scripts/st-test.cjs + v1.2.0 EXE)
         // =====================================================================
         const standaloneResult = await runStandaloneRegression({
             playwrightNodePath: nodePathDir,

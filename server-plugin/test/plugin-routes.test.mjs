@@ -364,7 +364,7 @@ if (args.includes('--check-account')) {
           reply(id, true, {
             state: 'running',
             service_state: 'running',
-            version: '1.1.0',
+            version: '1.2.0',
             base_url: internalBaseUrl,
             listen_port: internalPort,
             mode: activeAccount.online ? 'online' : 'offline-fixture',
@@ -399,8 +399,8 @@ if (args.includes('--check-account')) {
         case 'diagnostics.get':
           reply(id, true, {
             service: 'ais-companion',
-            version: '1.1.0',
-            core_version: 'fake-1.1.0',
+            version: '1.2.0',
+            core_version: 'fake-1.2.0',
             abi: 'amd64',
             engine: 'fake-worker-engine',
             mode: activeAccount.online ? 'online' : 'offline-fixture',
@@ -531,9 +531,9 @@ function createFakeEngineManager(binaryPath, installed = true) {
         binaryPath: isInstalled ? binaryPath : '',
         expectedBinaryName: 'ais-service-windows-amd64.exe',
         manualBinDir: path.dirname(binaryPath),
-        version: '1.1.0',
-        releaseTag: 'v1.1.0',
-        assetName: 'ais-service-windows-amd64-1.1.0.gz',
+        version: '1.2.0',
+        releaseTag: 'v1.2.0',
+        assetName: 'ais-service-windows-amd64-1.2.0.gz',
         downloadState: downloadCancelled ? 'cancelled' : 'idle',
         bytesDownloaded: 0,
         totalBytes: 0,
@@ -622,7 +622,7 @@ test('diagnostics.mjs: explainErrorFallback covers all required plugin/offline e
   };
 
   const report = buildPluginDiagnosticReport({
-    version: '1.1.0',
+    version: '1.2.0',
     platformInfo: { platformId: 'android-arm64', osLabel: 'Android Termux (ARM64)', isTermux: true },
     store: fakeStore,
     engineManager: {
@@ -633,9 +633,9 @@ test('diagnostics.mjs: explainErrorFallback covers all required plugin/offline e
         source: 'data_bin',
         binaryPath: '/data/data/com.termux/files/home/bin/ais-service-android-arm64',
         expectedBinaryName: 'ais-service-android-arm64',
-        version: '1.1.0',
-        releaseTag: 'v1.1.0',
-        assetName: 'ais-service-android-arm64-1.1.0.gz',
+        version: '1.2.0',
+        releaseTag: 'v1.2.0',
+        assetName: 'ais-service-android-arm64-1.2.0.gz',
         downloadState: 'idle',
         bytesDownloaded: 0,
         totalBytes: 0,
@@ -683,7 +683,7 @@ test('diagnostics.mjs: explainErrorFallback covers all required plugin/offline e
   });
 
   assert.equal(report.service, 'ais-companion');
-  assert.equal(report.version, '1.1.0');
+  assert.equal(report.version, '1.2.0');
   assert.equal(report.host_mode, 'st-server-plugin');
   assert.equal(report.platform_id, 'android-arm64');
   assert.equal(report.is_termux, true);
@@ -849,7 +849,7 @@ test('Full RPC lifecycle, public-vs-internal port isolation, zero secret leaks, 
   const controller = new PluginController({
     pluginDir: PLUGIN_DIR,
     dataDir,
-    version: '1.1.0',
+    version: '1.2.0',
     platformInfo: {
       platformId: 'android-arm64',
       supported: true,
@@ -1407,7 +1407,7 @@ test('POST /rpc reuses pre-parsed req.body (Express json middleware compatibilit
 
 test('Real ais-service.exe end-to-end smoke test via ST plugin init/routes/exit (when binary exists)', async (t) => {
   const candidates = [
-    path.resolve(PLUGIN_DIR, '..', 'dist', 'windows-1.1.0', 'ais-service.exe'),
+    path.resolve(PLUGIN_DIR, '..', 'dist', 'windows-1.2.0', 'ais-service.exe'),
     path.resolve(PLUGIN_DIR, '..', 'dist', 'windows-1.0.0', 'ais-service.exe'),
   ];
   let realExe = null;
@@ -1747,7 +1747,7 @@ test('Review regressions: SSE Last-Event-ID replay close leak, #HttpOnly_ Netsca
 
     // Diagnostics scrubbing covers __Secure-1PSIDRTS, __Secure-3PAPISID, SIDCC, scheme://user@host, and preserves workerDiag.last_error_code
     const diagReport = buildPluginDiagnosticReport({
-      version: '1.1.0',
+      version: '1.2.0',
       platformInfo: { platformId: 'linux-amd64', osLabel: 'Linux (x64)', isTermux: false },
       store,
       engineManager,

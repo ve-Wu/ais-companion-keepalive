@@ -17,7 +17,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const REAL_SERVICE_CANDIDATES = [
-  path.join(REPO_ROOT, 'dist', 'windows-1.1.0', 'ais-service.exe'),
+  path.join(REPO_ROOT, 'dist', 'windows-1.2.0', 'ais-service.exe'),
   path.join(REPO_ROOT, 'dist', 'windows-1.0.0', 'ais-service.exe'),
 ];
 
@@ -468,7 +468,7 @@ test('LoopbackGateway: /health returns compatible metadata when stopped/sleeping
     workerSupervisor: supervisor,
     wakeLock,
     engineManager,
-    version: '1.1.0',
+    version: '1.2.0',
     platformId: 'android-arm64',
   });
 
@@ -480,7 +480,7 @@ test('LoopbackGateway: /health returns compatible metadata when stopped/sleeping
       res.end(
         JSON.stringify({
           service: 'ais-companion',
-          version: '1.1.0',
+          version: '1.2.0',
           mode: 'online',
           service_state: 'running',
           protocol: 1,
@@ -514,7 +514,7 @@ test('LoopbackGateway: /health returns compatible metadata when stopped/sleeping
     assert.equal(sleepingRes.json.ok, true);
     assert.equal(sleepingRes.json.service, 'ais-companion');
     assert.equal(sleepingRes.json.protocol, 1);
-    assert.equal(sleepingRes.json.version, '1.1.0');
+    assert.equal(sleepingRes.json.version, '1.2.0');
     assert.equal(sleepingRes.json.host_mode, 'st-server-plugin');
     assert.equal(sleepingRes.json.platform_id, 'android-arm64');
     assert.equal(sleepingRes.json.worker_alive, false);
@@ -1232,7 +1232,7 @@ rl.on('line', (line) => {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({
           service: 'ais-companion',
-          version: '1.1.0',
+          version: '1.2.0',
           mode: 'offline-fixture',
           service_state: 'running',
           protocol: 1,
@@ -1556,7 +1556,7 @@ test('LoopbackGateway: edge-case resilience (abort during wake, upstream mid-SSE
 test('LoopbackGateway: real ais-service.exe smoke test (lazy wake + /v1/models + zero-buffer SSE streaming)', async (t) => {
   const realServiceExe = process.platform === 'win32' ? await resolveRealServiceExe() : null;
   if (!realServiceExe) {
-    t.skip('Real ais-service.exe not present in dist/windows-1.1.0 or dist/windows-1.0.0');
+    t.skip('Real ais-service.exe not present in dist/windows-1.2.0 or dist/windows-1.0.0');
     return;
   }
 

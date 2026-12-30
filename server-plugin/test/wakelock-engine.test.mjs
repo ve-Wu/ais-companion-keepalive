@@ -196,19 +196,19 @@ async function closeServer(server) {
 
 async function writeManifest(dir, overrides = {}) {
   const manifest = {
-    version: '1.1.0',
+    version: '1.2.0',
     releaseRepo: 'wthora597-creator/ais-companion',
-    releaseTag: 'v1.1.0',
-    checksumsAsset: 'SHA256SUMS-1.1.0',
+    releaseTag: 'v1.2.0',
+    checksumsAsset: 'SHA256SUMS-1.2.0',
     platforms: {
       'linux-amd64': {
         binaryName: 'ais-service-linux-amd64',
-        assetName: 'ais-service-linux-amd64-1.1.0.gz',
+        assetName: 'ais-service-linux-amd64-1.2.0.gz',
         sha256: '',
       },
       'windows-amd64': {
         binaryName: 'ais-service-windows-amd64.exe',
-        assetName: 'ais-service-windows-amd64-1.1.0.gz',
+        assetName: 'ais-service-windows-amd64-1.2.0.gz',
         sha256: '',
       },
     },
@@ -543,9 +543,9 @@ test('EngineManager: binary lookup priority AIS_SERVICE_BINARY > plugin/bin > da
     assert.equal(st.binaryPath, '');
     assert.equal(st.expectedBinaryName, TEST_PLATFORM.binaryName);
     assert.equal(st.manualBinDir, path.join(dataDir, 'bin'));
-    assert.equal(st.version, '1.1.0');
-    assert.equal(st.releaseTag, 'v1.1.0');
-    assert.equal(st.assetName, 'ais-service-linux-amd64-1.1.0.gz');
+    assert.equal(st.version, '1.2.0');
+    assert.equal(st.releaseTag, 'v1.2.0');
+    assert.equal(st.assetName, 'ais-service-linux-amd64-1.2.0.gz');
 
     // 1. Only data/bin present
     await fs.writeFile(dataBin, 'data-bin');
@@ -601,15 +601,15 @@ test('EngineManager: downloads valid .gz via local release server, verifies SHA2
   const manifestPath = await writeManifest(pluginDir);
 
   const rawBinary = Buffer.concat([
-    Buffer.from('#!/bin/sh\necho "ais-engine-v1.1.0"\n', 'utf8'),
+    Buffer.from('#!/bin/sh\necho "ais-engine-v1.2.0"\n', 'utf8'),
     crypto.randomBytes(64 * 1024),
   ]);
   const gzPayload = zlib.gzipSync(rawBinary);
   const expectedSha = sha256Hex(gzPayload);
-  const assetName = 'ais-service-linux-amd64-1.1.0.gz';
+  const assetName = 'ais-service-linux-amd64-1.2.0.gz';
 
   const server = http.createServer((req, res) => {
-    if (req.url === '/SHA256SUMS-1.1.0') {
+    if (req.url === '/SHA256SUMS-1.2.0') {
       res.writeHead(200, { 'Content-Type': 'text/plain' });
       res.end(`${expectedSha}  ${assetName}\n`);
       return;
@@ -692,10 +692,10 @@ test('EngineManager: tampered .gz (SHA-256 mismatch) fails with engine_verify_fa
   const legitGz = zlib.gzipSync(Buffer.from('legit-engine-binary'));
   const tamperedGz = zlib.gzipSync(Buffer.from('evil-tampered-binary'));
   const expectedSha = sha256Hex(legitGz);
-  const assetName = 'ais-service-linux-amd64-1.1.0.gz';
+  const assetName = 'ais-service-linux-amd64-1.2.0.gz';
 
   const server = http.createServer((req, res) => {
-    if (req.url === '/SHA256SUMS-1.1.0') {
+    if (req.url === '/SHA256SUMS-1.2.0') {
       res.writeHead(200, { 'Content-Type': 'text/plain' });
       res.end(`${expectedSha}  ${assetName}\n`);
       return;
@@ -754,10 +754,10 @@ test('EngineManager: non-gzip garbage with matching SHA-256 fails cleanly, clean
 
   const garbagePayload = Buffer.from('this-is-definitely-not-a-gzip-stream-1234567890', 'utf8');
   const matchingSha = sha256Hex(garbagePayload);
-  const assetName = 'ais-service-linux-amd64-1.1.0.gz';
+  const assetName = 'ais-service-linux-amd64-1.2.0.gz';
 
   const server = http.createServer((req, res) => {
-    if (req.url === '/SHA256SUMS-1.1.0') {
+    if (req.url === '/SHA256SUMS-1.2.0') {
       res.writeHead(200, { 'Content-Type': 'text/plain' });
       res.end(`${matchingSha}  ${assetName}\n`);
       return;
@@ -810,11 +810,11 @@ test('EngineManager: missing SHA-256 (empty manifest hash + 404 checksums) refus
   const manifestPath = await writeManifest(pluginDir);
 
   const gzPayload = zlib.gzipSync(Buffer.from('valid-gz-but-no-sha'));
-  const assetName = 'ais-service-linux-amd64-1.1.0.gz';
+  const assetName = 'ais-service-linux-amd64-1.2.0.gz';
   let assetRequested = false;
 
   const server = http.createServer((req, res) => {
-    if (req.url === '/SHA256SUMS-1.1.0') {
+    if (req.url === '/SHA256SUMS-1.2.0') {
       res.writeHead(404);
       res.end('not found');
       return;
@@ -868,7 +868,7 @@ test('EngineManager: rejects path traversal in manifest binaryName / assetName w
       platforms: {
         'linux-amd64': {
           binaryName: '../evil',
-          assetName: 'ais-service-linux-amd64-1.1.0.gz',
+          assetName: 'ais-service-linux-amd64-1.2.0.gz',
           sha256: 'a'.repeat(64),
         },
       },
@@ -925,7 +925,7 @@ test('EngineManager: cancelDownload() aborts mid-download, sets cancelled, clean
     platforms: {
       'linux-amd64': {
         binaryName: 'ais-service-linux-amd64',
-        assetName: 'ais-service-linux-amd64-1.1.0.gz',
+        assetName: 'ais-service-linux-amd64-1.2.0.gz',
         sha256: sha256Hex(fullGz),
       },
     },
@@ -995,14 +995,14 @@ test('EngineManager: downloads successfully through configured HTTP proxy with B
   await fs.mkdir(pluginDir, { recursive: true });
   await fs.mkdir(dataDir, { recursive: true });
 
-  const rawBinary = Buffer.from('BINARY-VIA-HTTP-PROXY-1.1.0', 'utf8');
+  const rawBinary = Buffer.from('BINARY-VIA-HTTP-PROXY-1.2.0', 'utf8');
   const gzPayload = zlib.gzipSync(rawBinary);
   const expectedSha = sha256Hex(gzPayload);
-  const assetName = 'ais-service-linux-amd64-1.1.0.gz';
+  const assetName = 'ais-service-linux-amd64-1.2.0.gz';
   const manifestPath = await writeManifest(pluginDir);
 
   const originServer = http.createServer((req, res) => {
-    if (req.url === '/SHA256SUMS-1.1.0') {
+    if (req.url === '/SHA256SUMS-1.2.0') {
       res.writeHead(200, { 'Content-Type': 'text/plain' });
       res.end(`${expectedSha}  ${assetName}\n`);
       return;
@@ -1072,7 +1072,7 @@ test('EngineManager: downloads successfully through configured HTTP proxy with B
     assert.equal(status.downloadState, 'ready');
     assert.equal(status.verifiedSha256, expectedSha);
     assert.equal(proxiedUrls.length, 2);
-    assert.ok(proxiedUrls[0].endsWith('/SHA256SUMS-1.1.0'));
+    assert.ok(proxiedUrls[0].endsWith('/SHA256SUMS-1.2.0'));
     assert.ok(proxiedUrls[1].endsWith(`/${assetName}`));
 
     const installedBytes = await fs.readFile(path.join(dataDir, 'bin', TEST_PLATFORM.binaryName));
@@ -1091,10 +1091,10 @@ test('EngineManager: downloads successfully through configured SOCKS5 proxy with
   await fs.mkdir(pluginDir, { recursive: true });
   await fs.mkdir(dataDir, { recursive: true });
 
-  const rawBinary = Buffer.from('BINARY-VIA-SOCKS5-PROXY-1.1.0', 'utf8');
+  const rawBinary = Buffer.from('BINARY-VIA-SOCKS5-PROXY-1.2.0', 'utf8');
   const gzPayload = zlib.gzipSync(rawBinary);
   const expectedSha = sha256Hex(gzPayload);
-  const assetName = 'ais-service-linux-amd64-1.1.0.gz';
+  const assetName = 'ais-service-linux-amd64-1.2.0.gz';
   const manifestPath = await writeManifest(pluginDir, {
     platforms: {
       'linux-amd64': {
@@ -1289,7 +1289,7 @@ test('EngineManager: system proxy mode honors HTTP_PROXY env var', async () => {
   const rawBinary = Buffer.from('BINARY-VIA-SYSTEM-HTTP-PROXY', 'utf8');
   const gzPayload = zlib.gzipSync(rawBinary);
   const expectedSha = sha256Hex(gzPayload);
-  const assetName = 'ais-service-linux-amd64-1.1.0.gz';
+  const assetName = 'ais-service-linux-amd64-1.2.0.gz';
   const manifestPath = await writeManifest(pluginDir, {
     platforms: {
       'linux-amd64': {
@@ -1372,7 +1372,7 @@ test('EngineManager: mid-download network drop fails with engine_download_failed
     platforms: {
       'linux-amd64': {
         binaryName: 'ais-service-linux-amd64',
-        assetName: 'ais-service-linux-amd64-1.1.0.gz',
+        assetName: 'ais-service-linux-amd64-1.2.0.gz',
         sha256: sha256Hex(fullGz),
       },
     },
@@ -1426,7 +1426,7 @@ test('EngineManager: rejects disallowed redirect scheme and excessive redirect h
     platforms: {
       'linux-amd64': {
         binaryName: 'ais-service-linux-amd64',
-        assetName: 'ais-service-linux-amd64-1.1.0.gz',
+        assetName: 'ais-service-linux-amd64-1.2.0.gz',
         sha256: 'b'.repeat(64),
       },
     },
@@ -1493,9 +1493,9 @@ test('EngineManager: loads default engine-manifest.json and respects NO_PROXY in
     });
     const realInitial = await realManager.rescan();
     assert.equal(realInitial.supported, true);
-    assert.equal(realInitial.version, '1.1.0');
-    assert.equal(realInitial.releaseTag, 'v1.1.0');
-    assert.ok(realInitial.assetName.endsWith('-1.1.0.gz'));
+    assert.equal(realInitial.version, '1.2.0');
+    assert.equal(realInitial.releaseTag, 'v1.2.0');
+    assert.ok(realInitial.assetName.endsWith('-1.2.0.gz'));
 
     // 2. Clone the real manifest with cleared sha256 entries to exercise remote SHA256SUMS fallback + NO_PROXY bypass
     //    even after engine-manifest.json is populated with release hashes.
@@ -1522,12 +1522,12 @@ test('EngineManager: loads default engine-manifest.json and respects NO_PROXY in
 
     const initial = await manager.rescan();
     assert.equal(initial.supported, true);
-    assert.equal(initial.version, '1.1.0');
-    assert.equal(initial.releaseTag, 'v1.1.0');
-    assert.ok(initial.assetName.endsWith('-1.1.0.gz'));
+    assert.equal(initial.version, '1.2.0');
+    assert.equal(initial.releaseTag, 'v1.2.0');
+    assert.ok(initial.assetName.endsWith('-1.2.0.gz'));
 
     const server = http.createServer((req, res) => {
-      if (req.url === '/SHA256SUMS-1.1.0') {
+      if (req.url === '/SHA256SUMS-1.2.0') {
         res.writeHead(200, { 'Content-Type': 'text/plain' });
         res.end(`${expectedSha}  ${initial.assetName}\n`);
         return;
@@ -1567,7 +1567,7 @@ test('EngineManager: SOCKS5 preserves coalesced leftover bytes sent with CONNECT
   const rawBinary = Buffer.from('BINARY-FROM-COALESCED-SOCKS5-REPLY-BYTES', 'utf8');
   const gzPayload = zlib.gzipSync(rawBinary);
   const expectedSha = sha256Hex(gzPayload);
-  const assetName = 'ais-service-linux-amd64-1.1.0.gz';
+  const assetName = 'ais-service-linux-amd64-1.2.0.gz';
   const manifestPath = await writeManifest(pluginDir, {
     platforms: {
       'linux-amd64': {
@@ -1651,10 +1651,10 @@ test('EngineManager: HTTPS over HTTP CONNECT proxy verifies auth, TLS IP identit
   await fs.mkdir(dataDir, { recursive: true });
 
   const { key, cert } = generateSelfSignedLoopbackCert();
-  const rawBinary = Buffer.from('HTTPS-BINARY-VIA-CONNECT-TUNNEL-1.1.0', 'utf8');
+  const rawBinary = Buffer.from('HTTPS-BINARY-VIA-CONNECT-TUNNEL-1.2.0', 'utf8');
   const gzPayload = zlib.gzipSync(rawBinary);
   const expectedSha = sha256Hex(gzPayload);
-  const assetName = 'ais-service-linux-amd64-1.1.0.gz';
+  const assetName = 'ais-service-linux-amd64-1.2.0.gz';
   const manifestPath = await writeManifest(pluginDir);
 
   const allowedProxyLocalPorts = new Set();
@@ -1669,7 +1669,7 @@ test('EngineManager: HTTPS over HTTP CONNECT proxy verifies auth, TLS IP identit
       return;
     }
     originServed += 1;
-    if (req.url === '/SHA256SUMS-1.1.0') {
+    if (req.url === '/SHA256SUMS-1.2.0') {
       res.writeHead(200, { 'Content-Type': 'text/plain' });
       res.end(`${expectedSha}  ${assetName}\n`);
       return;
@@ -1801,10 +1801,10 @@ test('EngineManager: HTTPS over SOCKS5 proxy verifies RFC 1929 auth, TLS IP iden
   await fs.mkdir(dataDir, { recursive: true });
 
   const { key, cert } = generateSelfSignedLoopbackCert();
-  const rawBinary = Buffer.from('HTTPS-BINARY-VIA-SOCKS5-TUNNEL-1.1.0', 'utf8');
+  const rawBinary = Buffer.from('HTTPS-BINARY-VIA-SOCKS5-TUNNEL-1.2.0', 'utf8');
   const gzPayload = zlib.gzipSync(rawBinary);
   const expectedSha = sha256Hex(gzPayload);
-  const assetName = 'ais-service-linux-amd64-1.1.0.gz';
+  const assetName = 'ais-service-linux-amd64-1.2.0.gz';
   const manifestPath = await writeManifest(pluginDir, {
     platforms: {
       'linux-amd64': {
@@ -1994,10 +1994,10 @@ test('EngineManager: handles IPv6 NO_PROXY, malformed proxy percent-encoding, an
   await fs.mkdir(pluginDir, { recursive: true });
   await fs.mkdir(dataDir, { recursive: true });
 
-  const rawBinary = Buffer.from('HARDENING-BINARY-1.1.0', 'utf8');
+  const rawBinary = Buffer.from('HARDENING-BINARY-1.2.0', 'utf8');
   const gzPayload = zlib.gzipSync(rawBinary);
   const expectedSha = sha256Hex(gzPayload);
-  const assetName = 'ais-service-linux-amd64-1.1.0.gz';
+  const assetName = 'ais-service-linux-amd64-1.2.0.gz';
   const manifestPath = await writeManifest(pluginDir, {
     platforms: {
       'linux-amd64': {
@@ -2129,10 +2129,10 @@ test('EngineManager: keeps single-flight busy guard active across rescan() and c
   await fs.mkdir(pluginDir, { recursive: true });
   await fs.mkdir(dataDir, { recursive: true });
 
-  const rawBinary = Buffer.from('RESCAN-GUARD-BINARY-1.1.0', 'utf8');
+  const rawBinary = Buffer.from('RESCAN-GUARD-BINARY-1.2.0', 'utf8');
   const gzPayload = zlib.gzipSync(rawBinary);
   const expectedSha = sha256Hex(gzPayload);
-  const assetName = 'ais-service-linux-amd64-1.1.0.gz';
+  const assetName = 'ais-service-linux-amd64-1.2.0.gz';
   const manifestPath = await writeManifest(pluginDir, {
     platforms: {
       'linux-amd64': {

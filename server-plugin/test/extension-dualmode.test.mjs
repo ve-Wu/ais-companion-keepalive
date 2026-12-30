@@ -674,7 +674,7 @@ test('Managed Mode on non-loopback LAN hostname: probe /meta, start/stop RPC wit
     ok: true,
     service: 'ais-companion-plugin',
     protocol: 1,
-    version: '1.1.0',
+    version: '1.2.0',
     host_mode: 'st-server-plugin',
     platform_id: 'linux-arm64',
     os_label: 'Linux (arm64)',
@@ -911,7 +911,7 @@ test('Managed Mode missing engine: invokes service.start RPC for disk rescan, ha
           ok: true,
           service: 'ais-companion-plugin',
           protocol: 1,
-          version: '1.1.0',
+          version: '1.2.0',
           host_mode: 'st-server-plugin',
           platform_id: 'android-arm64',
           os_label: 'Android Termux (arm64)',
@@ -995,7 +995,7 @@ test('Managed Mode safety guard: refuses to overwrite non-AIS Custom URL, custom
           ok: true,
           service: 'ais-companion-plugin',
           protocol: 1,
-          version: '1.1.0',
+          version: '1.2.0',
           host_mode: 'st-server-plugin',
           platform_id: 'linux-x64',
           listen_port: 41905,
@@ -1199,7 +1199,7 @@ test('Managed Mode state badges and loopback transition: covers 需重登 / 启�
     ok: true,
     service: 'ais-companion-plugin',
     protocol: 1,
-    version: '1.1.0',
+    version: '1.2.0',
     host_mode: 'st-server-plugin',
     platform_id: 'win32-x64',
     listen_port: 41891,
@@ -1311,9 +1311,9 @@ function extractCssSelectors(cssText) {
   return selectors;
 }
 
-test('Extension manifest version 1.1.0 and strict CSS scoping under #ais-companion-settings', async () => {
+test('Extension manifest version 1.2.0 and strict CSS scoping under #ais-companion-settings', async () => {
   const manifest = JSON.parse(await fs.readFile(EXTENSION_MANIFEST_PATH, 'utf8'));
-  assert.equal(manifest.version, '1.1.0');
+  assert.equal(manifest.version, '1.2.0');
   assert.equal(manifest.js, 'index.js');
   assert.equal(manifest.css, 'style.css');
 

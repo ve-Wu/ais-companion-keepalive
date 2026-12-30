@@ -1,42 +1,42 @@
 {
-  "version": "1.1.0",
+  "version": "1.2.0",
   "releaseRepo": "wthora597-creator/ais-companion",
-  "releaseTag": "v1.1.0",
-  "checksumsAsset": "SHA256SUMS-1.1.0",
+  "releaseTag": "v1.2.0",
+  "checksumsAsset": "SHA256SUMS-1.2.0",
   "platforms": {
     "android-arm64": {
       "binaryName": "ais-service-android-arm64",
-      "assetName": "ais-service-android-arm64-1.1.0.gz",
-      "sha256": "0ffd6226c6b87619b869c250f5a2a067d942751adef9cca7bc13d62361fe8c92"
+      "assetName": "ais-service-android-arm64-1.2.0.gz",
+      "sha256": "da211c61f405994db6453c09a67921e18fca979fa7e8f4fad8c294490bf306bd"
     },
     "android-x86_64": {
       "binaryName": "ais-service-android-x86_64",
-      "assetName": "ais-service-android-x86_64-1.1.0.gz",
+      "assetName": "ais-service-android-x86_64-1.2.0.gz",
       "sha256": ""
     },
     "windows-amd64": {
       "binaryName": "ais-service-windows-amd64.exe",
-      "assetName": "ais-service-windows-amd64-1.1.0.gz",
-      "sha256": "0bcbec139b2c17ce8fc6a23635cb968eaa3f833d70134586ca30cecab738f70f"
+      "assetName": "ais-service-windows-amd64-1.2.0.gz",
+      "sha256": "66ff55caab67304e12515c4429ba79803df962be196f7414da9ae2903d289c6b"
     },
     "linux-amd64": {
       "binaryName": "ais-service-linux-amd64",
-      "assetName": "ais-service-linux-amd64-1.1.0.gz",
-      "sha256": "1503c4642aba5135a1a70c80711f27ad1d6bcf606d786ea0f4d01f68789af958"
+      "assetName": "ais-service-linux-amd64-1.2.0.gz",
+      "sha256": ""
     },
     "linux-arm64": {
       "binaryName": "ais-service-linux-arm64",
-      "assetName": "ais-service-linux-arm64-1.1.0.gz",
+      "assetName": "ais-service-linux-arm64-1.2.0.gz",
       "sha256": ""
     },
     "darwin-arm64": {
       "binaryName": "ais-service-darwin-arm64",
-      "assetName": "ais-service-darwin-arm64-1.1.0.gz",
+      "assetName": "ais-service-darwin-arm64-1.2.0.gz",
       "sha256": ""
     },
     "darwin-amd64": {
       "binaryName": "ais-service-darwin-amd64",
-      "assetName": "ais-service-darwin-amd64-1.1.0.gz",
+      "assetName": "ais-service-darwin-amd64-1.2.0.gz",
       "sha256": ""
     }
   }
