@@ -236,8 +236,16 @@ export const App: React.FC = () => {
       if (
         evt.type === 'service_state_changed' ||
         evt.type === 'account_state_changed' ||
-        evt.type === 'config_changed'
+        evt.type === 'config_changed' ||
+        evt.type === 'extension_status_changed' ||
+        evt.type === 'accounts_changed'
       ) {
+        if (evt.type === 'accounts_changed' && evt.payload && typeof evt.payload === 'object') {
+          const ap = evt.payload as { source?: string; switchedTo?: string };
+          if (ap.source === 'quota_failover' && ap.switchedTo) {
+            notify(`当前账号触发 429 额度上限，已无感接力切换至「${ap.switchedTo}」继续完成请求。`, 'brand');
+          }
+        }
         triggerGleam();
         void refreshAll();
         return;

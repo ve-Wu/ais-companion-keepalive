@@ -20,6 +20,7 @@ const defaultLegacyAccountID = "acct_default"
 type AccountSnapshot struct {
 	AccountID       string            `json:"account_id,omitempty"`
 	DisplayName     string            `json:"display_name,omitempty"`
+	AuthUser        int               `json:"auth_user"`
 	State           core.AccountState `json:"state"`
 	ModelCount      int               `json:"model_count"`
 	Online          bool              `json:"online"`
@@ -44,21 +45,23 @@ type AccountVerifyResult struct {
 }
 
 type managedAccount struct {
-	update         sync.Mutex
-	mu             sync.Mutex
-	accountID      string
-	displayName    string
-	state          core.AccountState
-	deviceBound    bool
-	lastVerifiedMs int64
-	lastUsedMs     int64
-	lastError      string
-	bound          *accountBinding
-	verifyGen      uint64
-	verifyCancel   context.CancelFunc
-	verifyDone     chan struct{}
-	retryInput     []byte
-	onChange       func(AccountSnapshot)
+	update           sync.Mutex
+	mu               sync.Mutex
+	accountID        string
+	displayName      string
+	authUser         int
+	state            core.AccountState
+	deviceBound      bool
+	lastVerifiedMs   int64
+	lastUsedMs       int64
+	lastError        string
+	bound            *accountBinding
+	verifyGen        uint64
+	verifyCancel     context.CancelFunc
+	verifyDone       chan struct{}
+	retryInput       []byte
+	failoverReplaced map[string]bool
+	onChange         func(AccountSnapshot)
 }
 
 type accountBinding struct {
@@ -133,12 +136,23 @@ func (s *Service) SetAccount(data []byte) core.AccountState {
 // the previous account are rejected and the previous runtime is drained and
 // closed before the new account starts.
 func (s *Service) SetActiveAccount(accountID, displayName string, data []byte, forceCancel bool) (AccountSnapshot, error) {
+	return s.SetActiveAccountWithSlot(accountID, displayName, 0, data, forceCancel)
+}
+
+// SetActiveAccountWithSlot activates accountID at Google multi-login slot authUser (u/0, u/1, ...).
+func (s *Service) SetActiveAccountWithSlot(accountID, displayName string, authUser int, data []byte, forceCancel bool) (AccountSnapshot, error) {
 	if accountID == "" {
 		accountID = defaultLegacyAccountID
 	}
+	if authUser < 0 {
+		authUser = 0
+	}
 	state, runtime := core.PrepareAccount(data)
 	if state == core.AccountInvalid || state == core.AccountUnsupported {
-		return AccountSnapshot{AccountID: accountID, DisplayName: displayName, State: state}, nil
+		return AccountSnapshot{AccountID: accountID, DisplayName: displayName, AuthUser: authUser, State: state}, nil
+	}
+	if s.extBridge != nil {
+		s.extBridge.upsertActiveAnchorWithSlot(accountID, displayName, authUser, data)
 	}
 
 	a := &s.account
@@ -152,21 +166,80 @@ func (s *Service) SetActiveAccount(accountID, displayName string, data []byte, f
 		return s.AccountInfo(), ErrAccountBusy
 	}
 
-	return s.applyActiveAccountLocked(accountID, displayName, data, state, runtime), nil
+	a.mu.Lock()
+	a.failoverReplaced = nil
+	a.mu.Unlock()
+
+	return s.applyActiveAccountLocked(accountID, displayName, authUser, data, state, runtime), nil
 }
 
-func (s *Service) applyActiveAccountLocked(accountID, displayName string, data []byte, state core.AccountState, runtime core.AccountRuntime) AccountSnapshot {
+func (s *Service) applyActiveAccountLocked(accountID, displayName string, authUser int, data []byte, state core.AccountState, runtime core.AccountRuntime) AccountSnapshot {
 	// Cancel queued requests belonging to the previous account so they never
-	// execute under the new identity.
+	// execute under the new identity on manual switches.
 	if s.scheduler != nil {
 		s.scheduler.CancelQueuedForAccount("*", ErrAccountSwitched)
 	}
 
 	if state == core.AccountVerifying {
-		return s.startOnlineVerificationLocked(accountID, displayName, data)
+		return s.startOnlineVerificationLocked(accountID, displayName, authUser, data)
 	}
-	s.replaceAccountLocked(accountID, displayName, state, runtime, "")
+	s.replaceAccountWithSlotLocked(accountID, displayName, authUser, state, runtime, "")
 	return s.AccountInfo()
+}
+
+// activateQuotaFailoverAccount switches the active runtime during automatic 429
+// failover while keeping queued requests alive and recording prevAccountID so
+// queued waiters can seamlessly bind to the newly activated account.
+func (s *Service) activateQuotaFailoverAccount(
+	ctx context.Context,
+	prevAccountID, nextAccountID, displayName string,
+	authUser int,
+	data []byte,
+) AccountSnapshot {
+	if nextAccountID == "" {
+		nextAccountID = defaultLegacyAccountID
+	}
+	if authUser < 0 {
+		authUser = 0
+	}
+	state, runtime := core.PrepareAccount(data)
+	if state == core.AccountInvalid || state == core.AccountUnsupported {
+		return AccountSnapshot{AccountID: nextAccountID, DisplayName: displayName, AuthUser: authUser, State: state}
+	}
+	if s.extBridge != nil {
+		s.extBridge.upsertActiveAnchorWithSlot(nextAccountID, displayName, authUser, data)
+	}
+
+	a := &s.account
+	a.update.Lock()
+	if state == core.AccountVerifying {
+		_ = s.startOnlineVerificationLocked(nextAccountID, displayName, authUser, data)
+	} else {
+		s.replaceAccountWithSlotLocked(nextAccountID, displayName, authUser, state, runtime, "")
+	}
+	a.mu.Lock()
+	if prevAccountID != "" {
+		if a.failoverReplaced == nil {
+			a.failoverReplaced = make(map[string]bool)
+		}
+		a.failoverReplaced[prevAccountID] = true
+	}
+	a.mu.Unlock()
+	a.update.Unlock()
+
+	if state == core.AccountVerifying {
+		return s.waitForAccountSettled(ctx)
+	}
+	return s.AccountInfo()
+}
+
+func (s *Service) wasFailoverReplaced(prevAccountID string) bool {
+	if prevAccountID == "" {
+		return false
+	}
+	s.account.mu.Lock()
+	defer s.account.mu.Unlock()
+	return s.account.failoverReplaced != nil && s.account.failoverReplaced[prevAccountID]
 }
 
 // SwitchAccount clears or replaces the active account cleanly. When data is
@@ -242,6 +315,14 @@ func (s *Service) ClearAccountCache(accountID string) bool {
 // account is non-active, an ephemeral runtime is created, verified, and closed
 // immediately so inactive accounts consume zero persistent memory/CPU.
 func (s *Service) VerifyAccount(ctx context.Context, accountID string, data []byte) AccountVerifyResult {
+	return s.VerifyAccountWithSlot(ctx, accountID, 0, data)
+}
+
+// VerifyAccountWithSlot verifies credentials for a specific account and Google multi-login slot (u/N).
+func (s *Service) VerifyAccountWithSlot(ctx context.Context, accountID string, authUser int, data []byte) AccountVerifyResult {
+	if authUser < 0 {
+		authUser = 0
+	}
 	now := time.Now()
 	state, deviceBound := core.CheckAccountDetail(data)
 	res := AccountVerifyResult{
@@ -265,6 +346,7 @@ func (s *Service) VerifyAccount(ctx context.Context, accountID string, data []by
 		verifyCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 		defer cancel()
 		rtCfg := s.currentRuntimeConfig()
+		rtCfg.AuthUser = authUser
 		nextState, rt := core.ConnectOnlineAccount(verifyCtx, data, rtCfg)
 		res.State = nextState
 		res.VerifiedAtMs = time.Now().UnixMilli()
@@ -301,6 +383,7 @@ func (s *Service) RefreshAccount() core.AccountState {
 	bound := a.bound
 	acctID := a.accountID
 	displayName := a.displayName
+	authUser := a.authUser
 	if state == core.AccountVerifying {
 		a.mu.Unlock()
 		return core.AccountVerifying
@@ -314,7 +397,7 @@ func (s *Service) RefreshAccount() core.AccountState {
 
 	if len(retryCopy) > 0 {
 		defer clear(retryCopy)
-		return s.startOnlineVerificationLocked(acctID, displayName, retryCopy).State
+		return s.startOnlineVerificationLocked(acctID, displayName, authUser, retryCopy).State
 	}
 	if bound != nil && bound.runtime.Online() && bound.ctx.Err() == nil &&
 		(state == core.AccountOnlineReady || state == core.AccountRateLimited || state == core.AccountNetworkError) {
@@ -350,23 +433,28 @@ func (s *Service) hasActiveAccountTrafficLocked() bool {
 	return s.scheduler.BusyForAccount(acctID)
 }
 
-func (s *Service) startOnlineVerificationLocked(accountID, displayName string, data []byte) AccountSnapshot {
+func (s *Service) startOnlineVerificationLocked(accountID, displayName string, authUser int, data []byte) AccountSnapshot {
 	a := &s.account
 	s.stopAccountLocked()
 	if s.lifetime.Err() != nil {
 		return s.AccountInfo()
+	}
+	if authUser < 0 {
+		authUser = 0
 	}
 	payload := append([]byte(nil), data...)
 	deviceBound := core.IsDeviceBoundAccount(payload)
 	ctx, cancel := context.WithCancel(s.lifetime)
 	done := make(chan struct{})
 	rtCfg := s.currentRuntimeConfig()
+	rtCfg.AuthUser = authUser
 
 	a.mu.Lock()
 	a.verifyGen++
 	gen := a.verifyGen
 	a.accountID = accountID
 	a.displayName = displayName
+	a.authUser = authUser
 	a.verifyCancel = cancel
 	a.verifyDone = done
 	a.state = core.AccountVerifying
@@ -471,6 +559,10 @@ func (s *Service) startOnlineRefreshLocked(bound *accountBinding) core.AccountSt
 		defer cancel()
 		defer bound.requests.Done()
 		nextState, err := bound.runtime.Refresh(ctx)
+		if nextState == core.AccountExpired && s.tryRecoverExpiredSession(ctx, bound) {
+			nextState = core.AccountOnlineReady
+			err = nil
+		}
 		now := time.Now()
 		var closeRemoved *accountBinding
 		var refreshedModels []core.ModelInfo
@@ -529,6 +621,7 @@ func (s *Service) stopAccountLocked() {
 	a.bound = nil
 	a.accountID = ""
 	a.displayName = ""
+	a.authUser = 0
 	a.state = core.AccountEmpty
 	a.deviceBound = false
 	a.lastError = ""
@@ -563,6 +656,16 @@ func (s *Service) replaceAccountLocked(
 	runtime core.AccountRuntime,
 	errCode string,
 ) core.AccountState {
+	return s.replaceAccountWithSlotLocked(accountID, displayName, 0, state, runtime, errCode)
+}
+
+func (s *Service) replaceAccountWithSlotLocked(
+	accountID, displayName string,
+	authUser int,
+	state core.AccountState,
+	runtime core.AccountRuntime,
+	errCode string,
+) core.AccountState {
 	s.stopAccountLocked()
 	if s.lifetime.Err() != nil {
 		if runtime != nil {
@@ -576,6 +679,7 @@ func (s *Service) replaceAccountLocked(
 	a.mu.Lock()
 	a.accountID = accountID
 	a.displayName = displayName
+	a.authUser = max(0, authUser)
 	if runtime != nil {
 		ctx, cancel := context.WithCancel(s.lifetime)
 		models = runtime.Models()
@@ -611,6 +715,7 @@ func (s *Service) updateProxyForAccount(cfg core.ProxyConfig, credentials []byte
 	a.mu.Lock()
 	acctID := a.accountID
 	displayName := a.displayName
+	authUser := a.authUser
 	bound := a.bound
 	verifying := a.state == core.AccountVerifying
 	a.mu.Unlock()
@@ -631,7 +736,7 @@ func (s *Service) updateProxyForAccount(cfg core.ProxyConfig, credentials []byte
 	}
 	state, runtime := core.PrepareAccount(credentials)
 	if state == core.AccountInvalid || state == core.AccountUnsupported {
-		return core.RedactedProxyConfig{}, AccountSnapshot{AccountID: acctID, DisplayName: displayName, State: state}, nil
+		return core.RedactedProxyConfig{}, AccountSnapshot{AccountID: acctID, DisplayName: displayName, AuthUser: authUser, State: state}, nil
 	}
 	redacted, err := s.UpdateProxyConfig(cfg)
 	if err != nil {
@@ -640,7 +745,7 @@ func (s *Service) updateProxyForAccount(cfg core.ProxyConfig, credentials []byte
 		}
 		return redacted, s.AccountInfo(), err
 	}
-	return redacted, s.applyActiveAccountLocked(acctID, displayName, credentials, state, runtime), nil
+	return redacted, s.applyActiveAccountLocked(acctID, displayName, authUser, credentials, state, runtime), nil
 }
 
 func (s *Service) AccountStatus() core.AccountState {
@@ -662,6 +767,7 @@ func (s *Service) AccountInfo() AccountSnapshot {
 	snap := AccountSnapshot{
 		AccountID:      s.account.accountID,
 		DisplayName:    s.account.displayName,
+		AuthUser:       s.account.authUser,
 		State:          state,
 		DeviceBound:    s.account.deviceBound,
 		LastVerifiedMs: s.account.lastVerifiedMs,

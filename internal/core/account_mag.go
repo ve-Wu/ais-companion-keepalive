@@ -139,11 +139,16 @@ func ConnectOnlineAccount(ctx context.Context, input []byte, cfg RuntimeConfig) 
 		return AccountEmpty, nil
 	}
 
+	authUser := cfg.AuthUser
+	if authUser < 0 {
+		authUser = 0
+	}
 	runtimeAccountID := onlineAccountID + "-" + hex.EncodeToString(suffix[:])
 	accCfg := aistudio.DefaultAccountConfig(runtimeAccountID)
 	accCfg.Proxy = proxyURL
 	accCfg.Locale = env.Locale
 	accCfg.Timezone = env.Timezone
+	accCfg.AuthUser = authUser
 
 	account := &aistudio.Account{
 		ID:           runtimeAccountID,
@@ -160,6 +165,7 @@ func ConnectOnlineAccount(ctx context.Context, input []byte, cfg RuntimeConfig) 
 		proxy:       proxyURL,
 		locale:      accCfg.Locale,
 		timezone:    accCfg.Timezone,
+		authUser:    authUser,
 	}
 
 	httpTransport, err := aistudio.NewMakerSuiteHTTPTransport(aistudio.HTTPTransportOptions{
@@ -223,6 +229,7 @@ func ConnectOnlineAccount(ctx context.Context, input []byte, cfg RuntimeConfig) 
 		runtimeCfg: RuntimeConfig{
 			Locale:   cfg.Locale,
 			Timezone: cfg.Timezone,
+			AuthUser: authUser,
 		},
 		env: env,
 	}
@@ -473,6 +480,7 @@ type singleWorkerProvider struct {
 	proxy       string
 	locale      string
 	timezone    string
+	authUser    int
 	worker      *aistudio.NativeWorker
 	closed      bool
 }
@@ -494,6 +502,7 @@ func (p *singleWorkerProvider) restartWithEnvironment(ctx context.Context, model
 	accountID := p.accountID
 	storagePath := p.storagePath
 	proxy := p.proxy
+	authUser := p.authUser
 	p.mu.Unlock()
 
 	options := camoufoxnative.Options{
@@ -502,6 +511,7 @@ func (p *singleWorkerProvider) restartWithEnvironment(ctx context.Context, model
 		Locale:           locale,
 		Timezone:         timezone,
 		Model:            model,
+		AuthUser:         authUser,
 	}
 	worker, err := newSpiderMonkeyWorkerFunc(ctx, accountID, options)
 	if err != nil {
@@ -601,8 +611,50 @@ type onlineAccountRuntime struct {
 	closeOnce          sync.Once
 }
 
-func (r *onlineAccountRuntime) Online() bool      { return true }
-func (r *onlineAccountRuntime) DeviceBound() bool { return r.deviceBound }
+func (r *onlineAccountRuntime) Online() bool { return true }
+func (r *onlineAccountRuntime) DeviceBound() bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.deviceBound
+}
+
+func (r *onlineAccountRuntime) UpdateCookies(ctx context.Context, input []byte, reloadWorker bool) (bool, error) {
+	state, parsed, deviceBound := parseAccount(input)
+	if state != AccountStored {
+		return false, ErrInvalidInput
+	}
+	var worker *aistudio.NativeWorker
+	if r.provider != nil {
+		worker, _ = r.provider.current()
+	}
+	acctID := ""
+	if r.account != nil {
+		acctID = r.account.ID
+	}
+	if !aistudio.CompanionUpdateAccountCookies(r.pool, acctID, r.storagePath, worker, parsed) {
+		return false, ErrInvalidInput
+	}
+	r.mu.Lock()
+	r.deviceBound = deviceBound
+	r.mu.Unlock()
+	r.CloseIdleConnections()
+	if reloadWorker && r.provider != nil {
+		if r.protectedTransport != nil && r.account != nil {
+			aistudio.CompanionForgetAccountPageRuns(r.protectedTransport, r.account.ID)
+		}
+		reloadCtx := ctx
+		if reloadCtx == nil {
+			reloadCtx = context.Background()
+		}
+		rctx, cancel := context.WithTimeout(reloadCtx, 25*time.Second)
+		_, reloadErr := r.provider.reload(rctx)
+		cancel()
+		if reloadErr != nil && aistudio.CompanionIsAuthError(reloadErr) {
+			return deviceBound, ErrAccountExpired
+		}
+	}
+	return deviceBound, nil
+}
 
 func (r *onlineAccountRuntime) RuntimeEnvironment() EnvironmentSnapshot {
 	r.mu.RLock()

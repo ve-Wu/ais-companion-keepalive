@@ -16,7 +16,7 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("AIS 本地伴侣")]
-[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.2.1.0")]
 
 namespace AisCompanion {
     internal sealed class ChildProcessJob : IDisposable {
@@ -278,7 +278,7 @@ namespace AisCompanion {
     }
 
     internal sealed partial class CompanionForm : Form {
-        private const string Version = "1.2.0";
+        private const string Version = "1.2.1";
         internal static string AppVersion { get { return Version; } }
         private const string DiagnosticsPrefix = "diagnostics ";
         private const string CtrlReplyPrefix = "ctrl_reply ";
@@ -1112,8 +1112,10 @@ namespace AisCompanion {
                                 UpdateTrayState();
                                 SetFixtureSession(fixtureSessionExpiry);
                                 if (worker == session) {
+                                    SyncAccountAnchorsToWorker();
                                     RestoreManagedAccount();
                                     ReadDiagnostics(false);
+                                    ScheduleSmartBrowserAutoLaunch(session);
                                 }
                             });
                         } else if (args.Data.StartsWith(CtrlReplyPrefix, StringComparison.Ordinal)) {
@@ -1193,6 +1195,7 @@ namespace AisCompanion {
                             { "maxQueueSize", appSettings.QueueMaxSize },
                             { "queueTimeoutMs", (long)appSettings.QueueTimeoutSec * 1000L },
                             { "updateConfig", UpdateConfigForCoreLocked() },
+                            { "keepaliveConfig", KeepaliveConfigForCoreLocked() },
                             { "eventsSubscribe", true }
                         };
                     }
@@ -1246,6 +1249,12 @@ namespace AisCompanion {
                         }
                         ThreadPool.QueueUserWorkItem(delegate { TryRebuildSystemProxy(); });
                     }
+                } else if (type == "extension_cookies_synced" && payloadMap != null) {
+                    HandleExtensionCookiesSyncedEvent(payloadMap);
+                } else if (type == "extension_import_accounts" && payloadMap != null) {
+                    HandleExtensionImportAccountsEvent(payloadMap);
+                } else if (type == "quota_failover_requested" && payloadMap != null) {
+                    HandleQuotaFailoverRequestedEvent(payloadMap);
                 }
                 long seq;
                 Int64.TryParse(DiagnosticValue(map, "seq", "0"), NumberStyles.Integer, CultureInfo.InvariantCulture, out seq);
@@ -1292,7 +1301,7 @@ namespace AisCompanion {
                     current.PendingControls.Add(id);
                     current.WriteLine(line);
                     int timeoutMs = method == "account.verify" ? 95000 :
-                        method == "update.check" ? 30000 : 8000;
+                        (method == "update.check" || method == "extension.trigger_refresh" || method == "extension.trigger_import" || method == "account.probe_subaccounts") ? 35000 : 8000;
                     var timer = Stopwatch.StartNew();
                     string replyJson;
                     while (!current.CtrlReplies.TryGetValue(id, out replyJson)) {
@@ -1586,10 +1595,12 @@ namespace AisCompanion {
             if (result != "stored_offline" && result != "mock_ready") throw new InvalidDataException("Invalid account credentials.");
             var rec = managedAccount.AddAccount(displayName, credentials, bound, setActive);
             RefreshAccountSelector();
+            SyncAccountAnchorsToWorker();
             if (rec.Active && IsWorkerResponsiveState()) {
                 var reply = SendControlRequest("account.set_active", new Dictionary<string, object> {
                     { "account_id", rec.Id },
                     { "display_name", rec.DisplayName },
+                    { "auth_user", rec.AuthUser },
                     { "credentials_base64", Convert.ToBase64String(credentials) },
                     { "force_cancel", true }
                 });
@@ -1609,10 +1620,12 @@ namespace AisCompanion {
             if (result != "stored_offline" && result != "mock_ready") throw new InvalidDataException("Invalid account credentials.");
             var rec = managedAccount.UpdateCredentials(accountId, credentials, bound);
             RefreshAccountSelector();
+            SyncAccountAnchorsToWorker();
             if (rec.Active && IsWorkerResponsiveState()) {
                 var reply = SendControlRequest("account.set_active", new Dictionary<string, object> {
                     { "account_id", rec.Id },
                     { "display_name", rec.DisplayName },
+                    { "auth_user", rec.AuthUser },
                     { "credentials_base64", Convert.ToBase64String(credentials) },
                     { "force_cancel", true }
                 });
@@ -1641,12 +1654,14 @@ namespace AisCompanion {
                     var reply = SendControlRequest("account.set_active", new Dictionary<string, object> {
                         { "account_id", target.Id },
                         { "display_name", target.DisplayName },
+                        { "auth_user", target.AuthUser },
                         { "credentials_base64", Convert.ToBase64String(creds) },
                         { "force_cancel", forceCancel }
                     });
                     if (AccountActivationAccepted(reply)) {
                         managedAccount.SetActiveAccount(accountId);
                         RefreshAccountSelector();
+                        SyncAccountAnchorsToWorker();
                     }
                     return reply;
                 }
@@ -1675,10 +1690,68 @@ namespace AisCompanion {
             string nextActiveId;
             bool ok = managedAccount.DeleteAccount(accountId, out wasActive, out nextActiveId);
             RefreshAccountSelector();
+            SyncAccountAnchorsToWorker();
             if (ok && wasActive && !String.IsNullOrEmpty(nextActiveId)) {
                 ControllerSwitchActiveAccount(nextActiveId, true);
             }
             return ok;
+        }
+
+        internal Dictionary<string, object> ControllerSetAccountEnabled(string accountId, bool enabled, bool forceCancel) {
+            bool wasActiveDisabled;
+            string nextActiveId;
+            var updated = managedAccount.SetAccountEnabled(accountId, enabled, out wasActiveDisabled, out nextActiveId);
+            if (updated == null) return null;
+
+            RefreshAccountSelector();
+            SyncAccountAnchorsToWorker();
+
+            bool switchedToNext = false;
+            bool allDisabled = String.IsNullOrEmpty(nextActiveId);
+
+            if (wasActiveDisabled) {
+                if (!allDisabled) {
+                    ControllerSwitchActiveAccount(nextActiveId, forceCancel);
+                    switchedToNext = true;
+                } else if (IsWorkerResponsiveState()) {
+                    SendControlRequest("account.clear_active", new Dictionary<string, object> { { "force_cancel", forceCancel } });
+                    SetManagedAccountStatus("saved", 0, false);
+                }
+            } else if (enabled && nextActiveId == accountId && IsWorkerResponsiveState() &&
+                       (managedAccountState == "empty" || managedAccountState == "saved" || String.IsNullOrEmpty(managedAccountState))) {
+                ControllerSwitchActiveAccount(accountId, false);
+            }
+
+            var fresh = managedAccount.GetAccount(accountId) ?? updated;
+            return new Dictionary<string, object> {
+                { "account", fresh },
+                { "activeAccountId", nextActiveId ?? "" },
+                { "switchedToNext", switchedToNext },
+                { "allDisabled", allDisabled }
+            };
+        }
+
+        internal Dictionary<string, object> ControllerBatchSetAccountsEnabled(bool enabled, bool forceCancel) {
+            string nextActiveId;
+            int count = managedAccount.BatchSetAccountsEnabled(enabled, out nextActiveId);
+            RefreshAccountSelector();
+            SyncAccountAnchorsToWorker();
+
+            if (!enabled) {
+                if (IsWorkerResponsiveState()) {
+                    SendControlRequest("account.clear_active", new Dictionary<string, object> { { "force_cancel", forceCancel } });
+                    SetManagedAccountStatus("saved", 0, false);
+                }
+            } else if (!String.IsNullOrEmpty(nextActiveId) && IsWorkerResponsiveState() &&
+                       (managedAccountState == "empty" || managedAccountState == "saved" || String.IsNullOrEmpty(managedAccountState))) {
+                ControllerSwitchActiveAccount(nextActiveId, false);
+            }
+
+            return new Dictionary<string, object> {
+                { "enabled", enabled },
+                { "activeAccountId", nextActiveId ?? "" },
+                { "count", count }
+            };
         }
 
         internal ControlRpcReply ControllerClearAllAccounts() {
@@ -1692,6 +1765,7 @@ namespace AisCompanion {
                 } catch (IOException) {}
                 catch (UnauthorizedAccessException) {}
                 RefreshAccountSelector();
+                SyncAccountAnchorsToWorker();
                 SetManagedAccountStatus("empty", 0, false);
                 ShowDiagnostics();
                 return new ControlRpcReply { Ok = true, Result = new Dictionary<string, object> { { "cleared", true } } };
@@ -1702,16 +1776,212 @@ namespace AisCompanion {
         }
 
         internal ControlRpcReply ControllerVerifyAccount(string accountId) {
+            var target = managedAccount.GetAccount(accountId);
             byte[] creds = null;
             try {
                 creds = managedAccount.LoadCredentials(accountId);
                 return SendControlRequest("account.verify", new Dictionary<string, object> {
                     { "account_id", accountId },
+                    { "auth_user", target != null ? target.AuthUser : 0 },
                     { "credentials_base64", Convert.ToBase64String(creds) }
                 });
             } finally {
                 if (creds != null) Array.Clear(creds, 0, creds.Length);
             }
+        }
+
+        private Dictionary<string, object> ProbeSubAccountsForImport(byte[] credentials) {
+            if (credentials == null || credentials.Length == 0 || credentials.Length > ManagedAccountVault.MaxBytes) {
+                return null;
+            }
+            string b64 = Convert.ToBase64String(credentials);
+            if (IsWorkerResponsiveState()) {
+                var reply = SendControlRequest("account.probe_subaccounts", new Dictionary<string, object> {
+                    { "credentials_base64", b64 }
+                });
+                var resMap = reply != null && reply.Ok ? reply.Result as Dictionary<string, object> : null;
+                if (resMap != null) {
+                    return resMap;
+                }
+            }
+            NetworkProxyConfig proxySnap;
+            lock (stateLock) { proxySnap = proxyConfig != null ? proxyConfig.Clone() : new NetworkProxyConfig(); }
+            var startInfo = new ProcessStartInfo(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ais-service.exe"), "--probe-subaccounts") {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8
+            };
+            startInfo.EnvironmentVariables["GOTRACEBACK"] = "none";
+            try {
+                using (var proc = Process.Start(startInfo)) {
+                    proc.ErrorDataReceived += delegate {};
+                    proc.BeginErrorReadLine();
+                    var reqPayload = new Dictionary<string, object> {
+                        { "credentials_base64", b64 },
+                        { "proxy_config", proxySnap.ToCoreObject() }
+                    };
+                    using (var writer = new StreamWriter(proc.StandardInput.BaseStream, new UTF8Encoding(false))) {
+                        writer.Write(new JavaScriptSerializer().Serialize(reqPayload));
+                    }
+                    if (!proc.WaitForExit(22000)) {
+                        try { proc.Kill(); } catch (Exception) {}
+                        return null;
+                    }
+                    if (proc.ExitCode != 0) return null;
+                    string line = proc.StandardOutput.ReadToEnd();
+                    if (String.IsNullOrWhiteSpace(line)) return null;
+                    return new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(line.Trim());
+                }
+            } catch (Exception) {
+                return null;
+            }
+        }
+
+        internal Dictionary<string, object> ControllerImportAccounts(byte[] credentials, bool addAsNew, string customNamePrefix) {
+            if (credentials == null || credentials.Length == 0 || credentials.Length > ManagedAccountVault.MaxBytes) {
+                throw new InvalidDataException("Invalid account credentials.");
+            }
+            string customPrefix = String.IsNullOrWhiteSpace(customNamePrefix) ? "" : customNamePrefix.Trim();
+            var probed = ProbeSubAccountsForImport(credentials);
+
+            string stateStr = "";
+            bool deviceBound = false;
+            string sessionAnchor = "";
+            bool probeReachable = false;
+            int skipped403 = 0;
+            System.Collections.IEnumerable subAccountsEnum = null;
+
+            if (probed != null) {
+                stateStr = DiagnosticValue(probed, "state", "");
+                deviceBound = DiagnosticValue(probed, "device_bound", "False").Equals("True", StringComparison.OrdinalIgnoreCase);
+                sessionAnchor = DiagnosticValue(probed, "session_anchor", "");
+                probeReachable = DiagnosticValue(probed, "probe_reachable", "False").Equals("True", StringComparison.OrdinalIgnoreCase);
+                Int32.TryParse(DiagnosticValue(probed, "skipped_403", "0"), NumberStyles.Integer, CultureInfo.InvariantCulture, out skipped403);
+                object subsObj;
+                if (probed.TryGetValue("sub_accounts", out subsObj) && subsObj != null) {
+                    subAccountsEnum = subsObj as System.Collections.IEnumerable;
+                }
+            } else {
+                string checkRaw = CheckManagedAccount(credentials) ?? "invalid";
+                deviceBound = checkRaw.EndsWith(" bound", StringComparison.Ordinal);
+                stateStr = deviceBound ? checkRaw.Substring(0, checkRaw.Length - " bound".Length) : checkRaw;
+                sessionAnchor = BrowserKeepAliveHost.ComputeSessionAnchor(credentials);
+            }
+
+            if (stateStr != "stored_offline" && stateStr != "mock_ready") {
+                throw new InvalidDataException("Invalid account credentials.");
+            }
+
+            var subMaps = new List<Dictionary<string, object>>();
+            if (subAccountsEnum != null) {
+                foreach (object item in subAccountsEnum) {
+                    var m = item as Dictionary<string, object>;
+                    if (m != null) subMaps.Add(m);
+                }
+            }
+
+            var savedRecords = new List<AccountRecord>();
+            int createdCount = 0;
+            int updatedCount = 0;
+            var prevActive = managedAccount.GetActiveAccount();
+
+            if (subMaps.Count > 0) {
+                var excludedIds = new HashSet<string>(StringComparer.Ordinal);
+                long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                for (int i = 0; i < subMaps.Count; i++) {
+                    var sub = subMaps[i];
+                    int authUser = 0;
+                    Int32.TryParse(DiagnosticValue(sub, "auth_user", "0"), NumberStyles.Integer, CultureInfo.InvariantCulture, out authUser);
+                    string email = DiagnosticValue(sub, "email", "").Trim().ToLowerInvariant();
+                    string tier = DiagnosticValue(sub, "benefit_tier", "Free");
+                    bool isTrial = DiagnosticValue(sub, "is_trial", "False").Equals("True", StringComparison.OrdinalIgnoreCase);
+                    if (isTrial && (tier == "Pro" || tier == "Ultra")) tier = tier + " (试用)";
+
+                    bool hasCustom = !String.IsNullOrEmpty(customPrefix);
+                    string dispName;
+                    if (!String.IsNullOrEmpty(email)) {
+                        dispName = hasCustom
+                            ? (subMaps.Count > 1 ? (customPrefix + " (" + email + ")") : customPrefix)
+                            : email;
+                    } else {
+                        string baseLabel = hasCustom ? customPrefix : "Google 账号";
+                        dispName = (subMaps.Count > 1 || authUser > 0)
+                            ? (baseLabel + " (u/" + authUser.ToString(CultureInfo.InvariantCulture) + ")")
+                            : baseLabel;
+                    }
+
+                    bool forceActive = addAsNew && (i == 0);
+                    bool createdNew;
+                    var rec = managedAccount.UpsertImportedSubAccount(
+                        dispName, email, authUser, tier, credentials, sessionAnchor, deviceBound,
+                        "", "", nowMs, hasCustom, forceActive, excludedIds, out createdNew);
+                    if (createdNew) createdCount++;
+                    else updatedCount++;
+                    savedRecords.Add(rec);
+                }
+            } else {
+                if (probeReachable && skipped403 > 0) {
+                    throw new InvalidOperationException("检测到 Google 登录，但该 Cookie 内的全部子账号均未开通 Google AI Studio 权限（HTTP 403 已自动跳过）。");
+                }
+                AccountRecord single;
+                if (!addAsNew && prevActive != null) {
+                    single = managedAccount.UpdateCredentials(prevActive.Id, credentials, deviceBound);
+                    updatedCount = 1;
+                } else {
+                    bool createdNew;
+                    single = managedAccount.UpsertImportedSubAccount(
+                        customPrefix, "", 0, "Free", credentials, sessionAnchor, deviceBound,
+                        "", "", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                        !String.IsNullOrEmpty(customPrefix), true, null, out createdNew);
+                    if (createdNew) createdCount = 1;
+                    else updatedCount = 1;
+                }
+                savedRecords.Add(single);
+            }
+
+            RefreshAccountSelector();
+            SyncAccountAnchorsToWorker();
+
+            var curActive = managedAccount.GetActiveAccount();
+            bool shouldActivateOnWorker = false;
+            if (curActive != null && IsWorkerResponsiveState()) {
+                for (int i = 0; i < savedRecords.Count; i++) {
+                    if (savedRecords[i].Id == curActive.Id) {
+                        shouldActivateOnWorker = true;
+                        break;
+                    }
+                }
+            }
+            if (shouldActivateOnWorker && curActive != null) {
+                var reply = SendControlRequest("account.set_active", new Dictionary<string, object> {
+                    { "account_id", curActive.Id },
+                    { "display_name", curActive.DisplayName },
+                    { "auth_user", curActive.AuthUser },
+                    { "credentials_base64", Convert.ToBase64String(credentials) },
+                    { "force_cancel", true }
+                });
+                if (!AccountActivationAccepted(reply)) {
+                    StopWorker();
+                    SetManagedAccountStatus("unsynced", 0, false);
+                    throw new InvalidOperationException("账户已保存，核心未确认启用。请重新启动服务。");
+                }
+            }
+
+            AccountRecord primary = curActive ?? (savedRecords.Count > 0 ? savedRecords[0] : null);
+            return new Dictionary<string, object> {
+                { "primary", primary },
+                { "records", savedRecords },
+                { "importedCount", createdCount },
+                { "updatedCount", updatedCount },
+                { "totalSplitCount", savedRecords.Count },
+                { "skipped403", skipped403 },
+                { "deviceBound", deviceBound },
+                { "probeReachable", probeReachable }
+            };
         }
 
         internal ControlRpcReply ControllerExportDiagnostics() {
@@ -1758,6 +2028,319 @@ namespace AisCompanion {
                 { "auto_check_enabled", appSettings.AutoCheckUpdates },
                 { "check_interval_hours", appSettings.UpdateCheckIntervalHours }
             };
+        }
+
+        private Dictionary<string, object> KeepaliveConfigForCoreLocked() {
+            return new Dictionary<string, object> {
+                { "enabled", appSettings.KeepaliveEnabled },
+                { "sync_interval_minutes", appSettings.KeepaliveIntervalMinutes },
+                { "auto_switch_on_quota", appSettings.AutoSwitchAccountOnQuota }
+            };
+        }
+
+        private void SyncAccountAnchorsToWorker() {
+            if (managedAccount == null || !IsWorkerResponsiveState()) return;
+            try {
+                var list = managedAccount.BackfillAndListAnchors();
+                var payloadList = new List<Dictionary<string, object>>(list.Count);
+                for (int i = 0; i < list.Count; i++) {
+                    var a = list[i];
+                    payloadList.Add(new Dictionary<string, object> {
+                        { "account_id", a.Id ?? "" },
+                        { "display_name", a.DisplayName ?? "" },
+                        { "email", a.Email ?? "" },
+                        { "auth_user", a.AuthUser },
+                        { "benefit_tier", a.BenefitTier ?? "" },
+                        { "state", a.State ?? "saved" },
+                        { "enabled", a.Enabled },
+                        { "session_anchor", a.SessionAnchor ?? "" },
+                        { "owner_instance_id", a.OwnerInstanceId ?? "" },
+                        { "owner_browser_label", a.OwnerBrowserLabel ?? "" },
+                        { "active", a.Active }
+                    });
+                }
+                SendControlRequest("extension.sync_anchors", new Dictionary<string, object> {
+                    { "accounts", payloadList }
+                });
+            } catch (Exception) {}
+        }
+
+        private void ScheduleSmartBrowserAutoLaunch(WorkerSession session) {
+            bool shouldCheck;
+            List<string> selectedKeys;
+            lock (stateLock) {
+                shouldCheck = appSettings.KeepaliveEnabled &&
+                              appSettings.AutoLaunchBrowserOnStartup &&
+                              appSettings.AutoLaunchProfileKeys != null &&
+                              appSettings.AutoLaunchProfileKeys.Count > 0;
+                selectedKeys = appSettings.AutoLaunchProfileKeys != null
+                    ? new List<string>(appSettings.AutoLaunchProfileKeys)
+                    : new List<string>();
+            }
+            if (!shouldCheck) return;
+            ThreadPool.QueueUserWorkItem(delegate {
+                Thread.Sleep(5000);
+                if (disposedFlag != 0 || worker != session || !IsWorkerResponsiveState()) return;
+                try {
+                    var st = SendControlRequest("extension.status", null);
+                    var map = st != null && st.Ok ? st.Result as Dictionary<string, object> : null;
+                    bool alreadyConnected = false;
+                    if (map != null) {
+                        object connVal;
+                        if (map.TryGetValue("connected", out connVal) && connVal != null) {
+                            try { alreadyConnected = Convert.ToBoolean(connVal, CultureInfo.InvariantCulture); } catch (Exception) {}
+                        }
+                    }
+                    // Smart on-demand launch: only start the selected Firefox/browser profile when extension is NOT yet online,
+                    // and launch silently without opening any AI Studio web page!
+                    if (!alreadyConnected) {
+                        BrowserKeepAliveHost.LaunchProfiles(selectedKeys, false);
+                    }
+                } catch (Exception) {}
+            });
+        }
+
+        private void HandleExtensionCookiesSyncedEvent(Dictionary<string, object> payloadMap) {
+            if (managedAccount == null) return;
+            string accountId = DiagnosticValue(payloadMap, "account_id", "");
+            string credsB64 = DiagnosticValue(payloadMap, "credentials_base64", "");
+            string anchor = DiagnosticValue(payloadMap, "session_anchor", "");
+            string instanceId = DiagnosticValue(payloadMap, "instance_id", "");
+            string browserLabel = DiagnosticValue(payloadMap, "browser_label", "");
+            bool deviceBound = DiagnosticValue(payloadMap, "device_bound", "False").Equals("True", StringComparison.OrdinalIgnoreCase);
+            long syncedAt = 0;
+            Int64.TryParse(DiagnosticValue(payloadMap, "synced_at_ms", "0"), NumberStyles.Integer, CultureInfo.InvariantCulture, out syncedAt);
+            if (String.IsNullOrEmpty(accountId) || String.IsNullOrEmpty(credsB64)) return;
+
+            byte[] raw = null;
+            try {
+                raw = Convert.FromBase64String(credsB64);
+                if (managedAccount.ApplyExtensionSync(accountId, raw, anchor, deviceBound, instanceId, browserLabel, syncedAt)) {
+                    RefreshAccountSelector();
+                }
+            } catch (Exception) {
+            } finally {
+                if (raw != null) Array.Clear(raw, 0, raw.Length);
+            }
+        }
+
+        private void HandleExtensionImportAccountsEvent(Dictionary<string, object> payloadMap) {
+            if (managedAccount == null) return;
+            object arrObj;
+            if (!payloadMap.TryGetValue("accounts", out arrObj) || arrObj == null) return;
+            var items = arrObj as System.Collections.IEnumerable;
+            if (items == null) return;
+
+            long importedAt = 0;
+            Int64.TryParse(DiagnosticValue(payloadMap, "imported_at", "0"), NumberStyles.Integer, CultureInfo.InvariantCulture, out importedAt);
+            bool anyChanged = false;
+            bool activateImported = false;
+            var excludedIds = new HashSet<string>(StringComparer.Ordinal);
+
+            foreach (object item in items) {
+                var map = item as Dictionary<string, object>;
+                if (map == null) continue;
+                string displayName = DiagnosticValue(map, "display_name", "");
+                string email = DiagnosticValue(map, "email", "");
+                int authUser = 0;
+                Int32.TryParse(DiagnosticValue(map, "auth_user", "0"), NumberStyles.Integer, CultureInfo.InvariantCulture, out authUser);
+                string benefitTier = DiagnosticValue(map, "benefit_tier", "");
+                string credsB64 = DiagnosticValue(map, "credentials_base64", "");
+                string anchor = DiagnosticValue(map, "session_anchor", "");
+                string instanceId = DiagnosticValue(map, "instance_id", "");
+                string browserLabel = DiagnosticValue(map, "browser_label", "");
+                bool deviceBound = DiagnosticValue(map, "device_bound", "False").Equals("True", StringComparison.OrdinalIgnoreCase);
+                if (String.IsNullOrEmpty(credsB64)) continue;
+
+                byte[] raw = null;
+                try {
+                    raw = Convert.FromBase64String(credsB64);
+                    bool createdNew;
+                    var saved = managedAccount.UpsertImportedSubAccount(
+                        displayName, email, authUser, benefitTier, raw, anchor, deviceBound,
+                        instanceId, browserLabel, importedAt, false, false, excludedIds, out createdNew);
+                    anyChanged = true;
+                    if (saved != null && saved.Active &&
+                        managedAccountState != "online_ready" && managedAccountState != "verifying") {
+                        activateImported = true;
+                    }
+                } catch (Exception) {
+                } finally {
+                    if (raw != null) Array.Clear(raw, 0, raw.Length);
+                }
+            }
+
+            if (anyChanged) {
+                RefreshAccountSelector();
+                SyncAccountAnchorsToWorker();
+                if (activateImported && IsWorkerResponsiveState()) {
+                    RestoreManagedAccount();
+                }
+                controller.RaiseControlEvent("accounts_changed", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                    new Dictionary<string, object> { { "source", "extension_import" } });
+            }
+        }
+
+        private void HandleQuotaFailoverRequestedEvent(Dictionary<string, object> payloadMap) {
+            if (managedAccount == null) return;
+            string reqId = DiagnosticValue(payloadMap, "request_id", "");
+            string failedId = DiagnosticValue(payloadMap, "failed_account_id", "");
+            string targetId = DiagnosticValue(payloadMap, "target_account_id", "");
+            if (String.IsNullOrEmpty(reqId) || String.IsNullOrEmpty(targetId)) return;
+
+            ThreadPool.QueueUserWorkItem(delegate {
+                byte[] creds = null;
+                try {
+                    if (!String.IsNullOrEmpty(failedId)) {
+                        var failedRec = managedAccount.GetAccount(failedId);
+                        if (failedRec != null) {
+                            managedAccount.UpdateMetadata(failedId, "rate_limited", failedRec.ModelCount, failedRec.DeviceBound, "quota", 0, 0);
+                        }
+                    }
+                    var target = managedAccount.GetAccount(targetId);
+                    if (target == null) {
+                        SendControlRequest("account.quota_failover_supply", new Dictionary<string, object> {
+                            { "request_id", reqId },
+                            { "ok", false }
+                        });
+                        return;
+                    }
+                    creds = managedAccount.LoadCredentials(targetId);
+                    managedAccount.SetActiveAccount(targetId);
+                    RefreshAccountSelector();
+
+                    SendControlRequest("account.quota_failover_supply", new Dictionary<string, object> {
+                        { "request_id", reqId },
+                        { "ok", true },
+                        { "account_id", target.Id },
+                        { "display_name", target.DisplayName },
+                        { "auth_user", target.AuthUser },
+                        { "credentials_base64", Convert.ToBase64String(creds) }
+                    });
+                    SyncAccountAnchorsToWorker();
+                    controller.RaiseControlEvent("accounts_changed", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                        new Dictionary<string, object> {
+                            { "source", "quota_failover" },
+                            { "switchedTo", target.DisplayName },
+                            { "accountId", target.Id }
+                        });
+                } catch (Exception) {
+                    try {
+                        SendControlRequest("account.quota_failover_supply", new Dictionary<string, object> {
+                            { "request_id", reqId },
+                            { "ok", false }
+                        });
+                    } catch (Exception) {}
+                } finally {
+                    if (creds != null) Array.Clear(creds, 0, creds.Length);
+                }
+            });
+        }
+
+        internal Dictionary<string, object> ControllerGetKeepaliveStatus() {
+            AppSettings snap;
+            lock (stateLock) { snap = appSettings.Clone(); }
+            var profiles = BrowserKeepAliveHost.DiscoverProfiles(snap.AutoLaunchProfileKeys);
+            var serializedProfiles = new List<Dictionary<string, object>>(profiles.Count);
+            for (int i = 0; i < profiles.Count; i++) serializedProfiles.Add(profiles[i].ToDictionary());
+
+            Dictionary<string, object> bridgeMap = null;
+            if (worker != null && IsWorkerResponsiveState()) {
+                var reply = SendControlRequest("extension.status", null);
+                if (reply != null && reply.Ok) bridgeMap = reply.Result as Dictionary<string, object>;
+            }
+
+            bool connected = false;
+            int connectedCount = 0;
+            object instances = new List<object>();
+            object quotaExhaustedIds = new List<object>();
+            long lastSyncMs = 0;
+            string lastSummary = "";
+            if (bridgeMap != null) {
+                object v;
+                if (bridgeMap.TryGetValue("connected", out v) && v != null) {
+                    try { connected = Convert.ToBoolean(v, CultureInfo.InvariantCulture); } catch (Exception) {}
+                }
+                if (bridgeMap.TryGetValue("connected_count", out v) && v != null) {
+                    try { connectedCount = Convert.ToInt32(v, CultureInfo.InvariantCulture); } catch (Exception) {}
+                }
+                if (bridgeMap.TryGetValue("instances", out v) && v != null) instances = v;
+                if (bridgeMap.TryGetValue("quota_exhausted_ids", out v) && v != null) quotaExhaustedIds = v;
+                if (bridgeMap.TryGetValue("last_sync_ms", out v) && v != null) {
+                    try { lastSyncMs = Convert.ToInt64(v, CultureInfo.InvariantCulture); } catch (Exception) {}
+                }
+                if (bridgeMap.TryGetValue("last_sync_summary", out v) && v != null) {
+                    lastSummary = Convert.ToString(v, CultureInfo.InvariantCulture) ?? "";
+                }
+            }
+
+            return new Dictionary<string, object> {
+                { "enabled", snap.KeepaliveEnabled },
+                { "syncIntervalMinutes", snap.KeepaliveIntervalMinutes },
+                { "autoLaunchBrowserOnStartup", snap.AutoLaunchBrowserOnStartup },
+                { "autoLaunchProfileKeys", snap.AutoLaunchProfileKeys ?? new List<string>() },
+                { "autoSwitchOnQuota", snap.AutoSwitchAccountOnQuota },
+                { "quotaExhaustedIds", quotaExhaustedIds },
+                { "connected", connected },
+                { "connectedCount", connectedCount },
+                { "instances", instances },
+                { "lastSyncMs", lastSyncMs },
+                { "lastSyncSummary", lastSummary },
+                { "profiles", serializedProfiles },
+                { "extensionsRoot", BrowserKeepAliveHost.FindExtensionsRootDirectory() }
+            };
+        }
+
+        internal ControlRpcReply ControllerUpdateKeepaliveConfig(
+            bool enabled,
+            int intervalMinutes,
+            bool autoLaunchOnStartup,
+            List<string> profileKeys,
+            bool autoSwitchOnQuota
+        ) {
+            Dictionary<string, object> corePayload;
+            lock (stateLock) {
+                appSettings.KeepaliveEnabled = enabled;
+                appSettings.KeepaliveIntervalMinutes = intervalMinutes;
+                appSettings.AutoLaunchBrowserOnStartup = autoLaunchOnStartup;
+                appSettings.AutoLaunchProfileKeys = profileKeys != null ? new List<string>(profileKeys) : new List<string>();
+                appSettings.AutoSwitchAccountOnQuota = autoSwitchOnQuota;
+                appSettings.Normalize();
+                configStore.SaveSettings(appSettings);
+                corePayload = KeepaliveConfigForCoreLocked();
+            }
+            if (IsWorkerResponsiveState()) {
+                SendControlRequest("extension.update_config", corePayload);
+            }
+            return new ControlRpcReply { Ok = true, Result = ControllerGetKeepaliveStatus() };
+        }
+
+        internal ControlRpcReply ControllerTriggerExtensionRefresh() {
+            var active = managedAccount != null ? managedAccount.GetActiveAccount() : null;
+            SyncAccountAnchorsToWorker();
+            return SendControlRequest("extension.trigger_refresh", new Dictionary<string, object> {
+                { "account_id", active != null ? active.Id : "" },
+                { "silent_fetch", true }
+            });
+        }
+
+        internal ControlRpcReply ControllerTriggerExtensionImport() {
+            SyncAccountAnchorsToWorker();
+            return SendControlRequest("extension.trigger_import", null);
+        }
+
+        internal Dictionary<string, object> ControllerLaunchKeepaliveBrowsers(bool openAiStudioPage) {
+            List<string> keys;
+            lock (stateLock) {
+                keys = appSettings.AutoLaunchProfileKeys != null
+                    ? new List<string>(appSettings.AutoLaunchProfileKeys)
+                    : new List<string>();
+            }
+            return BrowserKeepAliveHost.LaunchProfiles(keys, openAiStudioPage);
+        }
+
+        internal Dictionary<string, object> ControllerOpenExtensionGuide(string browser) {
+            return BrowserKeepAliveHost.OpenExtensionInstallGuide(browser);
         }
 
         internal ControlRpcReply ControllerApplyDownloadedUpdate(string packageDirectory, string trustedSignerSha256, bool forceDuringGeneration) {

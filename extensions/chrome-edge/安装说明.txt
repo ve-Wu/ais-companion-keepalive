@@ -1,0 +1,32 @@
+AIS 本地伴侣 · 会话无感保活扩展（Chrome / Edge 版）v1.2.1
+================================================================
+
+基本参数
+--------
+- 扩展版本：1.2.1
+- 固定扩展 ID：fcfaijebhjnofkikoamkedmabfmmfgam
+- 默认回环地址：http://127.0.0.1:41891（严格限定本机 127.0.0.1 / localhost / [::1]）
+
+安全说明
+--------
+本扩展在 `manifest.json` 中内置了固定公钥（`key`），加载后浏览器派生的扩展 ID 恒定为：
+fcfaijebhjnofkikoamkedmabfmmfgam
+AIS 本地伴侣本地服务（`ais-service.exe`）通过回环地址 + Origin 白名单双重校验，仅放行该官方扩展 ID 与 Firefox 保活扩展，彻底阻断任何外部网页的跨站请求（CSRF）。
+
+安装步骤（Microsoft Edge / Google Chrome）
+------------------------------------------
+1. 请确保本文件夹（`chrome-edge`）已解压在固定位置（安装后请勿移动或删除本文件夹）。
+
+2. 打开浏览器扩展管理页面：
+   - Microsoft Edge：在地址栏输入 `edge://extensions` 并回车
+   - Google Chrome：在地址栏输入 `chrome://extensions` 并回车
+
+3. 开启「开发人员模式」（Edge 位于页面左侧或左下角；Chrome 位于页面右上角）。
+
+4. 点击「加载解压缩的扩展」/「加载已解压的扩展程序」，选中本 `chrome-edge` 文件夹。
+
+5. 加载完成后，请确认扩展卡片上显示的版本号为 `1.2.1`，且 ID 为：
+   `fcfaijebhjnofkikoamkedmabfmmfgam`
+
+6. 在当前浏览器中登录 https://aistudio.google.com（支持同浏览器多账号 `u/0..u/N` 自动拆分），随后点击浏览器工具栏中的「AIS 本地伴侣」图标 -> 点击「导入浏览器账号」，或在 AIS 本地伴侣桌面端「账号」页触发导入。
+   此后扩展将在后台通过无标签页静默请求自动维持会话活性并实时同步至本地伴侣。

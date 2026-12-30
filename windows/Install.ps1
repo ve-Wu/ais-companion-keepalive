@@ -31,7 +31,11 @@ try {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $file
         if ((Get-FileHash -LiteralPath $file).Hash -ne $hashes.$name) { throw "Payload mismatch for $name" }
     }
-    Set-Content -LiteralPath (Join-Path $stage 'version.txt') -Value '1.2.0' -Encoding ascii
+    $extDir = Join-Path $PSScriptRoot 'extensions'
+    if (Test-Path -LiteralPath $extDir -PathType Container) {
+        Copy-Item -LiteralPath $extDir -Destination (Join-Path $stage 'extensions') -Recurse -Force
+    }
+    Set-Content -LiteralPath (Join-Path $stage 'version.txt') -Value '1.2.1' -Encoding ascii
     [IO.Directory]::Move($stage, $target)
     $createdInstall = $true
     if (!$SkipShellIntegration) {

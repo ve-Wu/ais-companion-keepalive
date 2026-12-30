@@ -14,6 +14,10 @@ namespace AisCompanion {
     public sealed class AccountRecord {
         public string Id = "";
         public string DisplayName = "";
+        public string Email = "";
+        public int AuthUser = 0;
+        public string BenefitTier = "";
+        public bool CustomNamed = false;
         public long CreatedAtMs = 0;
         public long LastUsedAtMs = 0;
         public long LastVerifiedAtMs = 0;
@@ -21,12 +25,21 @@ namespace AisCompanion {
         public bool DeviceBound = false;
         public string LastError = "";
         public int ModelCount = 0;
+        public bool Enabled = true;
         public bool Active = false;
+        public string SessionAnchor = "";
+        public string OwnerInstanceId = "";
+        public string OwnerBrowserLabel = "";
+        public long LastKeepaliveSyncAtMs = 0;
 
         public AccountRecord Clone() {
             return new AccountRecord {
                 Id = Id,
                 DisplayName = DisplayName,
+                Email = Email ?? "",
+                AuthUser = AuthUser < 0 ? 0 : AuthUser,
+                BenefitTier = BenefitTier ?? "",
+                CustomNamed = CustomNamed,
                 CreatedAtMs = CreatedAtMs,
                 LastUsedAtMs = LastUsedAtMs,
                 LastVerifiedAtMs = LastVerifiedAtMs,
@@ -34,7 +47,12 @@ namespace AisCompanion {
                 DeviceBound = DeviceBound,
                 LastError = LastError,
                 ModelCount = ModelCount,
-                Active = Active
+                Enabled = Enabled,
+                Active = Active,
+                SessionAnchor = SessionAnchor ?? "",
+                OwnerInstanceId = OwnerInstanceId ?? "",
+                OwnerBrowserLabel = OwnerBrowserLabel ?? "",
+                LastKeepaliveSyncAtMs = LastKeepaliveSyncAtMs
             };
         }
     }
@@ -220,10 +238,13 @@ namespace AisCompanion {
             if (list == null || list.Count == 0) return "";
             if (!String.IsNullOrEmpty(activeId)) {
                 for (int i = 0; i < list.Count; i++) {
-                    if (list[i].Id == activeId) return activeId;
+                    if (list[i].Id == activeId && list[i].Enabled) return activeId;
                 }
             }
-            return list[0].Id;
+            for (int i = 0; i < list.Count; i++) {
+                if (list[i].Enabled) return list[i].Id;
+            }
+            return "";
         }
 
         internal AccountRecord GetAccount(string accountId) {
@@ -239,17 +260,16 @@ namespace AisCompanion {
             lock (sync) {
                 string activeId;
                 var list = ReadIndexLocked(out activeId);
-                if (list.Count == 0) return null;
+                string resolved = ResolveActiveId(list, activeId);
+                if (String.IsNullOrEmpty(resolved)) return null;
                 for (int i = 0; i < list.Count; i++) {
-                    if (list[i].Id == activeId) {
+                    if (list[i].Id == resolved) {
                         var found = list[i].Clone();
                         found.Active = true;
                         return found;
                     }
                 }
-                var first = list[0].Clone();
-                first.Active = true;
-                return first;
+                return null;
             }
         }
 
@@ -268,6 +288,7 @@ namespace AisCompanion {
                     CreatedAtMs = nowMs,
                     State = "saved",
                     DeviceBound = deviceBound,
+                    SessionAnchor = BrowserKeepAliveHost.ComputeSessionAnchor(input),
                     Active = makeActive || String.IsNullOrEmpty(activeId)
                 };
                 list.Add(record);
@@ -291,6 +312,7 @@ namespace AisCompanion {
                 if (target == null) throw new FileNotFoundException("Account not found.");
                 SaveCredentialLocked(accountId, input);
                 target.DeviceBound = deviceBound;
+                target.SessionAnchor = BrowserKeepAliveHost.ComputeSessionAnchor(input);
                 target.State = "saved";
                 target.LastError = "";
                 WriteIndexLocked(activeId, list);
@@ -311,6 +333,7 @@ namespace AisCompanion {
                 }
                 if (target == null) return null;
                 target.DisplayName = newDisplayName.Trim();
+                target.CustomNamed = true;
                 WriteIndexLocked(activeId, list);
                 var copy = target.Clone();
                 copy.Active = target.Id == activeId;
@@ -322,13 +345,70 @@ namespace AisCompanion {
             lock (sync) {
                 string activeId;
                 var list = ReadIndexLocked(out activeId, true);
-                bool exists = false;
+                AccountRecord target = null;
                 for (int i = 0; i < list.Count; i++) {
-                    if (list[i].Id == accountId) { exists = true; break; }
+                    if (list[i].Id == accountId) { target = list[i]; break; }
                 }
-                if (!exists) return false;
+                if (target == null) return false;
+                target.Enabled = true;
                 WriteIndexLocked(accountId, list);
                 return true;
+            }
+        }
+
+        internal AccountRecord SetAccountEnabled(string accountId, bool enabled, out bool wasActiveDisabled, out string nextActiveId) {
+            wasActiveDisabled = false;
+            nextActiveId = "";
+            if (String.IsNullOrEmpty(accountId)) return null;
+            lock (sync) {
+                string activeId;
+                var list = ReadIndexLocked(out activeId, true);
+                string prevResolved = ResolveActiveId(list, activeId);
+                int targetIdx = -1;
+                for (int i = 0; i < list.Count; i++) {
+                    if (list[i].Id == accountId) { targetIdx = i; break; }
+                }
+                if (targetIdx < 0) return null;
+
+                var target = list[targetIdx];
+                target.Enabled = enabled;
+
+                if (!enabled && prevResolved == accountId) {
+                    wasActiveDisabled = true;
+                    string candidate = "";
+                    for (int step = 1; step < list.Count; step++) {
+                        var cand = list[(targetIdx + step) % list.Count];
+                        if (cand.Enabled) {
+                            candidate = cand.Id;
+                            break;
+                        }
+                    }
+                    activeId = candidate;
+                } else if (enabled && String.IsNullOrEmpty(prevResolved)) {
+                    activeId = accountId;
+                } else {
+                    activeId = ResolveActiveId(list, activeId);
+                }
+
+                nextActiveId = ResolveActiveId(list, activeId);
+                WriteIndexLocked(nextActiveId, list);
+                var copy = target.Clone();
+                copy.Active = !String.IsNullOrEmpty(nextActiveId) && copy.Id == nextActiveId;
+                return copy;
+            }
+        }
+
+        internal int BatchSetAccountsEnabled(bool enabled, out string nextActiveId) {
+            nextActiveId = "";
+            lock (sync) {
+                string activeId;
+                var list = ReadIndexLocked(out activeId, true);
+                for (int i = 0; i < list.Count; i++) {
+                    list[i].Enabled = enabled;
+                }
+                nextActiveId = enabled ? ResolveActiveId(list, activeId) : "";
+                WriteIndexLocked(nextActiveId, list);
+                return list.Count;
             }
         }
 
@@ -338,16 +418,15 @@ namespace AisCompanion {
             lock (sync) {
                 string activeId;
                 var list = ReadIndexLocked(out activeId, true);
+                string prevResolved = ResolveActiveId(list, activeId);
                 int idx = -1;
                 for (int i = 0; i < list.Count; i++) {
                     if (list[i].Id == accountId) { idx = i; break; }
                 }
                 if (idx < 0) return false;
-                wasActive = (activeId == accountId);
+                wasActive = (prevResolved == accountId);
                 list.RemoveAt(idx);
-                if (wasActive) {
-                    activeId = list.Count > 0 ? list[0].Id : "";
-                }
+                activeId = ResolveActiveId(list, wasActive ? "" : prevResolved);
                 nextActiveId = activeId;
                 WriteIndexLocked(activeId, list);
                 string cred = CredentialPath(accountId);
@@ -374,6 +453,212 @@ namespace AisCompanion {
                 if (lastVerifiedMs > 0) target.LastVerifiedAtMs = lastVerifiedMs;
                 if (lastUsedMs > 0) target.LastUsedAtMs = lastUsedMs;
                 WriteIndexLocked(activeId, list);
+            }
+        }
+
+        internal List<AccountRecord> BackfillAndListAnchors() {
+            lock (sync) {
+                string activeId;
+                var list = ReadIndexLocked(out activeId);
+                if (list.Count == 0) return list;
+                string resolvedActive = ResolveActiveId(list, activeId);
+                bool dirty = false;
+                for (int i = 0; i < list.Count; i++) {
+                    var rec = list[i];
+                    if (String.IsNullOrEmpty(rec.SessionAnchor)) {
+                        byte[] raw = null;
+                        try {
+                            raw = LoadCredentials(rec.Id);
+                            string anchor = BrowserKeepAliveHost.ComputeSessionAnchor(raw);
+                            if (!String.IsNullOrEmpty(anchor)) {
+                                rec.SessionAnchor = anchor;
+                                dirty = true;
+                            }
+                        } catch (Exception) {
+                        } finally {
+                            if (raw != null) Array.Clear(raw, 0, raw.Length);
+                        }
+                    }
+                }
+                if (dirty) {
+                    try { WriteIndexLocked(activeId, list); } catch (Exception) {}
+                }
+                var copy = new List<AccountRecord>(list.Count);
+                for (int i = 0; i < list.Count; i++) {
+                    var item = list[i].Clone();
+                    item.Active = !String.IsNullOrEmpty(resolvedActive) && item.Id == resolvedActive;
+                    copy.Add(item);
+                }
+                return copy;
+            }
+        }
+
+        internal bool ApplyExtensionSync(
+            string accountId,
+            byte[] input,
+            string sessionAnchor,
+            bool deviceBound,
+            string instanceId,
+            string browserLabel,
+            long syncedAtMs
+        ) {
+            if (String.IsNullOrEmpty(accountId) || input == null || input.Length == 0 || input.Length > MaxBytes) return false;
+            lock (sync) {
+                string activeId;
+                var list = ReadIndexLocked(out activeId, true);
+                AccountRecord target = null;
+                for (int i = 0; i < list.Count; i++) {
+                    if (list[i].Id == accountId) { target = list[i]; break; }
+                }
+                if (target == null) return false;
+                SaveCredentialLocked(accountId, input);
+                target.DeviceBound = deviceBound;
+                if (!String.IsNullOrEmpty(sessionAnchor)) target.SessionAnchor = sessionAnchor;
+                if (!String.IsNullOrEmpty(instanceId)) target.OwnerInstanceId = instanceId;
+                if (!String.IsNullOrEmpty(browserLabel)) target.OwnerBrowserLabel = browserLabel;
+                target.LastKeepaliveSyncAtMs = syncedAtMs > 0 ? syncedAtMs : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                if (target.State == "expired") {
+                    target.State = "saved";
+                    target.LastError = "";
+                }
+                WriteIndexLocked(activeId, list);
+                return true;
+            }
+        }
+
+        internal AccountRecord UpsertImportedSubAccount(
+            string displayName,
+            string email,
+            int authUser,
+            string benefitTier,
+            byte[] input,
+            string sessionAnchor,
+            bool deviceBound,
+            string instanceId,
+            string browserLabel,
+            long importedAtMs,
+            bool hasCustomName,
+            bool forceMakeActive,
+            HashSet<string> excludedIds,
+            out bool createdNew
+        ) {
+            createdNew = false;
+            if (input == null || input.Length == 0 || input.Length > MaxBytes) throw new InvalidDataException();
+            string anchor = !String.IsNullOrEmpty(sessionAnchor) ? sessionAnchor : BrowserKeepAliveHost.ComputeSessionAnchor(input);
+            string normEmail = (email ?? "").Trim().ToLowerInvariant();
+            int normSlot = authUser < 0 ? 0 : authUser;
+            string cleanTier = (benefitTier ?? "").Trim();
+            long nowMs = importedAtMs > 0 ? importedAtMs : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+            lock (sync) {
+                string activeId;
+                var list = ReadIndexLocked(out activeId, true);
+                AccountRecord existing = null;
+
+                // Priority 1: Claim by real email (prevents u/0 <-> u/1 mixup on re-login and avoids duplicate accounts!)
+                if (!String.IsNullOrEmpty(normEmail)) {
+                    for (int i = 0; i < list.Count; i++) {
+                        var cand = list[i];
+                        if (excludedIds != null && excludedIds.Contains(cand.Id)) continue;
+                        if (String.Equals((cand.Email ?? "").Trim(), normEmail, StringComparison.OrdinalIgnoreCase) && cand.AuthUser == normSlot) {
+                            existing = cand;
+                            break;
+                        }
+                    }
+                    if (existing == null) {
+                        for (int i = 0; i < list.Count; i++) {
+                            var cand = list[i];
+                            if (excludedIds != null && excludedIds.Contains(cand.Id)) continue;
+                            if (String.Equals((cand.Email ?? "").Trim(), normEmail, StringComparison.OrdinalIgnoreCase)) {
+                                existing = cand;
+                                break;
+                            }
+                            if (String.IsNullOrEmpty(cand.Email) &&
+                                String.Equals((cand.DisplayName ?? "").Trim(), normEmail, StringComparison.OrdinalIgnoreCase)) {
+                                existing = cand;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                // Priority 2: Fallback match by (SessionAnchor + AuthUser) when email was unavailable
+                if (existing == null && !String.IsNullOrEmpty(anchor)) {
+                    for (int i = 0; i < list.Count; i++) {
+                        var cand = list[i];
+                        if (excludedIds != null && excludedIds.Contains(cand.Id)) continue;
+                        if (cand.SessionAnchor == anchor && cand.AuthUser == normSlot &&
+                            (String.IsNullOrEmpty(normEmail) || String.IsNullOrEmpty(cand.Email))) {
+                            existing = cand;
+                            break;
+                        }
+                    }
+                }
+
+                if (existing != null) {
+                    SaveCredentialLocked(existing.Id, input);
+                    existing.AuthUser = normSlot;
+                    if (!String.IsNullOrEmpty(normEmail)) existing.Email = normEmail;
+                    if (!String.IsNullOrEmpty(cleanTier)) existing.BenefitTier = cleanTier;
+                    if (hasCustomName && !String.IsNullOrWhiteSpace(displayName)) {
+                        existing.DisplayName = displayName.Trim();
+                        existing.CustomNamed = true;
+                    } else if (!existing.CustomNamed && !String.IsNullOrEmpty(normEmail)) {
+                        existing.DisplayName = normEmail;
+                    }
+                    existing.DeviceBound = deviceBound;
+                    if (!String.IsNullOrEmpty(anchor)) existing.SessionAnchor = anchor;
+                    if (!String.IsNullOrEmpty(instanceId)) existing.OwnerInstanceId = instanceId;
+                    if (!String.IsNullOrEmpty(browserLabel)) existing.OwnerBrowserLabel = browserLabel;
+                    if (!String.IsNullOrEmpty(instanceId) || !String.IsNullOrEmpty(browserLabel)) {
+                        existing.LastKeepaliveSyncAtMs = nowMs;
+                    }
+                    if (existing.State == "expired" || existing.State == "rate_limited") {
+                        existing.State = "saved";
+                        existing.LastError = "";
+                    }
+                    if (forceMakeActive || String.IsNullOrEmpty(activeId)) {
+                        activeId = existing.Id;
+                    }
+                    WriteIndexLocked(activeId, list);
+                    if (excludedIds != null) excludedIds.Add(existing.Id);
+                    var updated = existing.Clone();
+                    updated.Active = existing.Id == ResolveActiveId(list, activeId);
+                    return updated;
+                }
+
+                createdNew = true;
+                string id = GenerateAccountId();
+                string name = !String.IsNullOrWhiteSpace(displayName)
+                    ? displayName.Trim()
+                    : (!String.IsNullOrEmpty(normEmail)
+                        ? normEmail
+                        : ("Google 账号 " + (list.Count + 1).ToString(CultureInfo.InvariantCulture) + " (u/" + normSlot.ToString(CultureInfo.InvariantCulture) + ")"));
+                SaveCredentialLocked(id, input);
+                bool becomeActive = forceMakeActive || list.Count == 0 || String.IsNullOrEmpty(activeId);
+                var record = new AccountRecord {
+                    Id = id,
+                    DisplayName = name,
+                    Email = normEmail,
+                    AuthUser = normSlot,
+                    BenefitTier = cleanTier,
+                    CustomNamed = hasCustomName,
+                    CreatedAtMs = nowMs,
+                    State = "saved",
+                    DeviceBound = deviceBound,
+                    SessionAnchor = anchor,
+                    OwnerInstanceId = instanceId ?? "",
+                    OwnerBrowserLabel = browserLabel ?? "",
+                    LastKeepaliveSyncAtMs = (!String.IsNullOrEmpty(instanceId) || !String.IsNullOrEmpty(browserLabel)) ? nowMs : 0,
+                    Active = becomeActive
+                };
+                list.Add(record);
+                if (becomeActive) activeId = id;
+                WriteIndexLocked(activeId, list);
+                if (excludedIds != null) excludedIds.Add(id);
+                var created = record.Clone();
+                created.Active = id == ResolveActiveId(list, activeId);
+                return created;
             }
         }
 
@@ -448,6 +733,10 @@ namespace AisCompanion {
                             result.Add(new AccountRecord {
                                 Id = id,
                                 DisplayName = GetStr(map, "displayName", id),
+                                Email = GetStr(map, "email", ""),
+                                AuthUser = Math.Max(0, (int)GetLong(map, "authUser", 0)),
+                                BenefitTier = GetStr(map, "benefitTier", ""),
+                                CustomNamed = GetBool(map, "customNamed", false),
                                 CreatedAtMs = GetLong(map, "createdAtMs", 0),
                                 LastUsedAtMs = GetLong(map, "lastUsedAtMs", 0),
                                 LastVerifiedAtMs = GetLong(map, "lastVerifiedAtMs", 0),
@@ -455,6 +744,11 @@ namespace AisCompanion {
                                 DeviceBound = GetBool(map, "deviceBound", false),
                                 LastError = GetStr(map, "lastError", ""),
                                 ModelCount = (int)GetLong(map, "modelCount", 0),
+                                Enabled = GetBool(map, "enabled", true),
+                                SessionAnchor = GetStr(map, "sessionAnchor", ""),
+                                OwnerInstanceId = GetStr(map, "ownerInstanceId", ""),
+                                OwnerBrowserLabel = GetStr(map, "ownerBrowserLabel", ""),
+                                LastKeepaliveSyncAtMs = GetLong(map, "lastKeepaliveSyncAtMs", 0),
                                 Active = id == activeId
                             });
                         }
@@ -479,13 +773,22 @@ namespace AisCompanion {
                 serializedAccounts.Add(new Dictionary<string, object> {
                     { "id", a.Id },
                     { "displayName", a.DisplayName },
+                    { "email", a.Email ?? "" },
+                    { "authUser", a.AuthUser < 0 ? 0 : a.AuthUser },
+                    { "benefitTier", a.BenefitTier ?? "" },
+                    { "customNamed", a.CustomNamed },
                     { "createdAtMs", a.CreatedAtMs },
                     { "lastUsedAtMs", a.LastUsedAtMs },
                     { "lastVerifiedAtMs", a.LastVerifiedAtMs },
                     { "state", a.State ?? "saved" },
                     { "deviceBound", a.DeviceBound },
                     { "lastError", a.LastError ?? "" },
-                    { "modelCount", a.ModelCount }
+                    { "modelCount", a.ModelCount },
+                    { "enabled", a.Enabled },
+                    { "sessionAnchor", a.SessionAnchor ?? "" },
+                    { "ownerInstanceId", a.OwnerInstanceId ?? "" },
+                    { "ownerBrowserLabel", a.OwnerBrowserLabel ?? "" },
+                    { "lastKeepaliveSyncAtMs", a.LastKeepaliveSyncAtMs }
                 });
             }
             var root = new Dictionary<string, object> {
@@ -621,6 +924,7 @@ namespace AisCompanion {
                     var reply = SendControlRequest("account.set_active", new Dictionary<string, object> {
                         { "account_id", target.Id },
                         { "display_name", target.DisplayName },
+                        { "auth_user", target.AuthUser },
                         { "credentials_base64", Convert.ToBase64String(creds) },
                         { "force_cancel", forceCancel }
                     });
@@ -905,6 +1209,7 @@ namespace AisCompanion {
                     var reply = SendControlRequest("account.set_active", new Dictionary<string, object> {
                         { "account_id", saved.Id },
                         { "display_name", saved.DisplayName },
+                        { "auth_user", saved.AuthUser },
                         { "credentials_base64", Convert.ToBase64String(bytes) },
                         { "force_cancel", true }
                     });
@@ -1006,6 +1311,7 @@ namespace AisCompanion {
                 var reply = SendControlRequest("account.set_active", new Dictionary<string, object> {
                     { "account_id", active.Id },
                     { "display_name", active.DisplayName },
+                    { "auth_user", active.AuthUser },
                     { "credentials_base64", Convert.ToBase64String(bytes) },
                     { "force_cancel", true }
                 });

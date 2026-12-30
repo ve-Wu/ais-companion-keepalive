@@ -39,6 +39,7 @@ type RuntimeConfig struct {
 	ProxyConfig ProxyConfig
 	Locale      string
 	Timezone    string
+	AuthUser    int
 }
 
 type ModelCapabilities struct {
@@ -99,6 +100,13 @@ type EnvironmentSnapshot struct {
 // expose its active sanitized locale/timezone and resolution sources.
 type RuntimeEnvironmentReporter interface {
 	RuntimeEnvironment() EnvironmentSnapshot
+}
+
+// CookieHotUpdater is optionally implemented by an online AccountRuntime to
+// refresh rotating Google session cookies (__Secure-1PSIDTS, SIDCC, etc.) in
+// memory without tearing down the active SpiderMonkey VM or conversation state.
+type CookieHotUpdater interface {
+	UpdateCookies(ctx context.Context, input []byte, reloadWorker bool) (deviceBound bool, err error)
 }
 
 var transientPermissionBackoffs = []time.Duration{

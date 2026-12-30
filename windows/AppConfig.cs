@@ -21,6 +21,11 @@ namespace AisCompanion {
         public string UpdateChannel = "stable";
         public bool AutoCheckUpdates = false;
         public int UpdateCheckIntervalHours = 24;
+        public bool KeepaliveEnabled = true;
+        public int KeepaliveIntervalMinutes = 30;
+        public bool AutoLaunchBrowserOnStartup = false;
+        public List<string> AutoLaunchProfileKeys = new List<string>();
+        public bool AutoSwitchAccountOnQuota = true;
 
         public AppSettings Clone() {
             return new AppSettings {
@@ -34,7 +39,12 @@ namespace AisCompanion {
                 QueueTimeoutSec = QueueTimeoutSec,
                 UpdateChannel = UpdateChannel ?? "stable",
                 AutoCheckUpdates = AutoCheckUpdates,
-                UpdateCheckIntervalHours = UpdateCheckIntervalHours
+                UpdateCheckIntervalHours = UpdateCheckIntervalHours,
+                KeepaliveEnabled = KeepaliveEnabled,
+                KeepaliveIntervalMinutes = KeepaliveIntervalMinutes,
+                AutoLaunchBrowserOnStartup = AutoLaunchBrowserOnStartup,
+                AutoLaunchProfileKeys = AutoLaunchProfileKeys != null ? new List<string>(AutoLaunchProfileKeys) : new List<string>(),
+                AutoSwitchAccountOnQuota = AutoSwitchAccountOnQuota
             };
         }
 
@@ -47,6 +57,9 @@ namespace AisCompanion {
             if (UpdateChannel != "prerelease") UpdateChannel = "stable";
             if (UpdateCheckIntervalHours < 1) UpdateCheckIntervalHours = 24;
             if (UpdateCheckIntervalHours > 168) UpdateCheckIntervalHours = 168;
+            if (KeepaliveIntervalMinutes < 5) KeepaliveIntervalMinutes = 5;
+            if (KeepaliveIntervalMinutes > 240) KeepaliveIntervalMinutes = 240;
+            if (AutoLaunchProfileKeys == null) AutoLaunchProfileKeys = new List<string>();
         }
     }
 
@@ -118,6 +131,11 @@ namespace AisCompanion {
                     settings.UpdateChannel = ReadString(data, "updateChannel", "stable");
                     settings.AutoCheckUpdates = ReadBool(data, "autoCheckUpdates", false);
                     settings.UpdateCheckIntervalHours = ReadInt(data, "updateCheckIntervalHours", 24);
+                    settings.KeepaliveEnabled = ReadBool(data, "keepaliveEnabled", true);
+                    settings.KeepaliveIntervalMinutes = ReadInt(data, "keepaliveIntervalMinutes", 30);
+                    settings.AutoLaunchBrowserOnStartup = ReadBool(data, "autoLaunchBrowserOnStartup", false);
+                    settings.AutoLaunchProfileKeys = ReadStringList(data, "autoLaunchProfileKeys");
+                    settings.AutoSwitchAccountOnQuota = ReadBool(data, "autoSwitchAccountOnQuota", true);
                 }
             } catch (Exception) {
                 return new AppSettings();
@@ -140,7 +158,12 @@ namespace AisCompanion {
                 { "queueTimeoutSec", settings.QueueTimeoutSec },
                 { "updateChannel", settings.UpdateChannel },
                 { "autoCheckUpdates", settings.AutoCheckUpdates },
-                { "updateCheckIntervalHours", settings.UpdateCheckIntervalHours }
+                { "updateCheckIntervalHours", settings.UpdateCheckIntervalHours },
+                { "keepaliveEnabled", settings.KeepaliveEnabled },
+                { "keepaliveIntervalMinutes", settings.KeepaliveIntervalMinutes },
+                { "autoLaunchBrowserOnStartup", settings.AutoLaunchBrowserOnStartup },
+                { "autoLaunchProfileKeys", settings.AutoLaunchProfileKeys ?? new List<string>() },
+                { "autoSwitchAccountOnQuota", settings.AutoSwitchAccountOnQuota }
             };
             AtomicWriteBytes(file, Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(payload)));
         }
@@ -235,6 +258,19 @@ namespace AisCompanion {
             object val;
             if (!data.TryGetValue(key, out val) || val == null) return fallback;
             return Convert.ToString(val) ?? fallback;
+        }
+
+        private static List<string> ReadStringList(Dictionary<string, object> data, string key) {
+            var res = new List<string>();
+            object val;
+            if (!data.TryGetValue(key, out val) || val == null) return res;
+            var enumerable = val as System.Collections.IEnumerable;
+            if (enumerable == null || val is string) return res;
+            foreach (object item in enumerable) {
+                string s = Convert.ToString(item);
+                if (!String.IsNullOrWhiteSpace(s)) res.Add(s.Trim());
+            }
+            return res;
         }
     }
 

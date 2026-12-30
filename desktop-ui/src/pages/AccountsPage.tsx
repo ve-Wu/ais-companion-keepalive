@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { host } from '../bridge/host';
-import type { AccountRecord, BootstrapPayload } from '../bridge/types';
+import type { AccountRecord, BootstrapPayload, DesktopKeepaliveSnapshot } from '../bridge/types';
 import {
   IconEdit,
   IconExternal,
@@ -26,6 +26,7 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
   onGleam,
 }) => {
   const accounts = data.accounts;
+  const enabledCount = accounts.filter((a) => a.enabled !== false).length;
   const activeAccount = accounts.find((a) => a.active) ?? accounts[0];
   const svcState = data.serviceStatus.service_state || data.serviceStatus.state || 'not_started';
   const isRunningLike =
@@ -52,6 +53,117 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [busySwitchTarget, setBusySwitchTarget] = useState<AccountRecord | null>(null);
   const [deviceBoundDialog, setDeviceBoundDialog] = useState(false);
+  const [firefoxGuideOpen, setFirefoxGuideOpen] = useState(false);
+  const [firefoxGuidePath, setFirefoxGuidePath] = useState('');
+  const [chromeGuideOpen, setChromeGuideOpen] = useState(false);
+  const [chromeGuidePath, setChromeGuidePath] = useState('');
+
+  const isWindowsDesktop =
+    !host.isServerPlugin && (data.hostCapabilities?.kind ?? 'windows-desktop') === 'windows-desktop';
+  const keepalive: DesktopKeepaliveSnapshot | null = isWindowsDesktop ? (data.keepalive ?? null) : null;
+
+  const handleSaveKeepalive = async (patch: Partial<{
+    enabled: boolean;
+    syncIntervalMinutes: number;
+    autoLaunchBrowserOnStartup: boolean;
+    autoLaunchProfileKeys: string[];
+    autoSwitchOnQuota: boolean;
+  }>) => {
+    const cur = keepalive ?? {
+      enabled: true,
+      syncIntervalMinutes: 30,
+      autoLaunchBrowserOnStartup: false,
+      autoLaunchProfileKeys: [] as string[],
+      autoSwitchOnQuota: true,
+    };
+    setBusyId('keepalive_cfg');
+    const res = await host.updateKeepaliveConfig({
+      enabled: patch.enabled ?? cur.enabled,
+      syncIntervalMinutes: patch.syncIntervalMinutes ?? cur.syncIntervalMinutes,
+      autoLaunchBrowserOnStartup: patch.autoLaunchBrowserOnStartup ?? cur.autoLaunchBrowserOnStartup,
+      autoLaunchProfileKeys: patch.autoLaunchProfileKeys ?? cur.autoLaunchProfileKeys,
+      autoSwitchOnQuota: patch.autoSwitchOnQuota ?? cur.autoSwitchOnQuota ?? true,
+    });
+    setBusyId(null);
+    if (!res.ok) {
+      onNotify(res.error || '保存浏览器保活设置失败。', 'error');
+      return;
+    }
+    onGleam();
+    await onRefreshAll();
+  };
+
+  const handleTriggerExtensionImport = async () => {
+    if (!isRunningLike) {
+      onNotify('请先在「首页」启动本地伴侣服务，再从浏览器一键导入。', 'error');
+      return;
+    }
+    setBusyId('ext_import');
+    const res = await host.triggerExtensionImport();
+    setBusyId(null);
+    if (!res.ok || res.result?.ok === false) {
+      onNotify(res.result?.error || res.error || '未检测到在线扩展或浏览器尚未登录 AI Studio。', 'error');
+      return;
+    }
+    onGleam();
+    onNotify(
+      res.result?.error ||
+        `已从浏览器自动拆分并同步 ${res.result?.updated_count ?? 1} 个 Google 子账号。`,
+      'ok'
+    );
+    await onRefreshAll();
+  };
+
+  const handleTriggerExtensionRefresh = async () => {
+    if (!isRunningLike) {
+      onNotify('请先在「首页」启动本地伴侣服务，再执行无感续期。', 'error');
+      return;
+    }
+    setBusyId('ext_refresh');
+    const res = await host.triggerExtensionRefresh();
+    setBusyId(null);
+    if (!res.ok || res.result?.ok === false) {
+      onNotify(
+        res.result?.needs_login
+          ? '浏览器内 Google 登录已退出，请在浏览器打开 AI Studio 重新登录一次。'
+          : (res.result?.error || res.error || '免开网页续期未完成，请确认浏览器已打开且已装保活扩展。'),
+        'error'
+      );
+      return;
+    }
+    onGleam();
+    onNotify('已在浏览器后台免开网页完成登录凭据续期并同步至本机。', 'ok');
+    await onRefreshAll();
+  };
+
+  const handleOpenFirefoxGuide = async () => {
+    const res = await host.openExtensionGuide('firefox');
+    const xpiOrDir = res.result?.xpiPath || res.result?.directory || 'extensions\\firefox\\ais-companion-keepalive.xpi';
+    setFirefoxGuidePath(xpiOrDir);
+    setFirefoxGuideOpen(true);
+    onNotify('已复制 xpinstall.signatures.required 到剪贴板，并在资源管理器定位 .xpi 扩展包。', 'ok');
+  };
+
+  const handleOpenChromeGuide = async () => {
+    const res = await host.openExtensionGuide('chrome-edge');
+    const dir = res.result?.directory || 'extensions\\chrome-edge';
+    setChromeGuidePath(dir);
+    setChromeGuideOpen(true);
+    onNotify(`已复制扩展目录路径并打开：${dir}`, 'ok');
+  };
+
+  const handleLaunchSelectedBrowsers = async () => {
+    setBusyId('ext_launch');
+    const res = await host.launchKeepaliveBrowsers(false);
+    setBusyId(null);
+    const launched = res.result?.launched ?? [];
+    if (launched.length > 0) {
+      onGleam();
+      onNotify(`已静默拉起浏览器配置（不弹多余网页）：${launched.join('、')}`, 'ok');
+    } else {
+      onNotify('请先在下方勾选至少一个已安装扩展的 Firefox 或 Chrome/Edge 配置。', 'error');
+    }
+  };
 
   const handleImportCookie = async () => {
     const trimmed = cookieText.trim();
@@ -71,7 +183,15 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
     setCookieModalOpen(false);
     setCookieName('');
     onGleam();
-    onNotify(addAsNew ? '已添加新账号。' : '已更新当前账号的登录信息。', 'ok');
+    const splitTotal = res.result?.totalSplitCount ?? 1;
+    if (splitTotal > 1) {
+      onNotify(
+        `检测到同浏览器多账号 Cookie，已自动拆分为 ${splitTotal} 个独立子账号（新增 ${res.result?.importedCount ?? 0}，更新 ${res.result?.updatedCount ?? 0}）。`,
+        'ok'
+      );
+    } else {
+      onNotify(addAsNew ? '已识别并添加账号。' : '已更新账号登录信息。', 'ok');
+    }
     if (res.result?.deviceBound) setDeviceBoundDialog(true);
     await onRefreshAll();
   };
@@ -88,7 +208,15 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
     if (res.result?.cancelled) return;
     setFileDisplayName('');
     onGleam();
-    onNotify(addAsNew ? '已从文件添加新账号。' : '已从文件更新当前账号。', 'ok');
+    const splitTotal = res.result?.totalSplitCount ?? 1;
+    if (splitTotal > 1) {
+      onNotify(
+        `检测到同浏览器多账号会话文件，已自动拆分为 ${splitTotal} 个独立子账号（新增 ${res.result?.importedCount ?? 0}，更新 ${res.result?.updatedCount ?? 0}）。`,
+        'ok'
+      );
+    } else {
+      onNotify(addAsNew ? '已从文件导入账号。' : '已从文件更新账号。', 'ok');
+    }
     if (res.result?.deviceBound) setDeviceBoundDialog(true);
     await onRefreshAll();
   };
@@ -108,6 +236,47 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
     setBusySwitchTarget(null);
     onGleam();
     onNotify(`已切换为「${acct.displayName}」。`, 'ok');
+    await onRefreshAll();
+  };
+
+  const handleToggleAccountEnabled = async (acct: AccountRecord, nextEnabled: boolean) => {
+    setBusyId(acct.id);
+    const res = await host.setAccountEnabled(acct.id, nextEnabled, true);
+    setBusyId(null);
+    if (!res.ok) {
+      onNotify(res.error || (nextEnabled ? '启用账号失败。' : '停用账号失败。'), 'error');
+      return;
+    }
+    onGleam();
+    if (nextEnabled) {
+      onNotify(`已启用「${acct.displayName}」，已加入可用与 429 自动切换账号范围。`, 'ok');
+    } else if (res.result?.switchedToNext) {
+      onNotify(`已停用「${acct.displayName}」，并自动顺延切换至下一个已启用账号。`, 'brand');
+    } else if (res.result?.allDisabled) {
+      onNotify('已停用全部账号（已暂停对外请求，浏览器扩展后台自动续期仍照常保持）。', 'brand');
+    } else {
+      onNotify(`已停用「${acct.displayName}」（不参与 429 自动切换账号，后台保活照常续期）。`, 'brand');
+    }
+    await onRefreshAll();
+  };
+
+  const handleBatchSetEnabled = async (enabled: boolean) => {
+    setBusyId(enabled ? 'batch_enable_all' : 'batch_disable_all');
+    const res = await host.batchSetAccountsEnabled(enabled, true);
+    setBusyId(null);
+    if (!res.ok) {
+      onNotify(res.error || (enabled ? '批量启用账号失败。' : '批量停用账号失败。'), 'error');
+      return;
+    }
+    onGleam();
+    if (enabled) {
+      onNotify(
+        `已全部启用 ${res.result?.count ?? accounts.length} 个账号，均已加入可用与 429 自动切换账号范围。`,
+        'ok'
+      );
+    } else {
+      onNotify('已停用全部账号（已暂停对外请求，浏览器扩展后台自动续期仍照常保持）。', 'brand');
+    }
     await onRefreshAll();
   };
 
@@ -251,12 +420,243 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
         </section>
       )}
 
+      {isWindowsDesktop && (
+        <section className="mb-section">
+          <div className="mb-card mb-card--padded" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div className="mb-row-between" style={{ flexWrap: 'wrap', gap: 10 }}>
+              <div className="mb-col" style={{ gap: 4 }}>
+                <div className="mb-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                  <span style={{ fontWeight: 600, fontSize: 15, color: 'var(--mb-ink-primary)' }}>
+                    浏览器扩展持续保活（免开网页无感续期）
+                  </span>
+                  <StatusBadge
+                    label={
+                      keepalive?.connected
+                        ? `已连接 ${keepalive.connectedCount} 个浏览器`
+                        : '等待扩展连接'
+                    }
+                    tone={keepalive?.connected ? 'ok' : 'idle'}
+                  />
+                  <span className="mb-tag">纯本机 127.0.0.1</span>
+                </div>
+                <span className="mb-muted" style={{ fontSize: 12.5 }}>
+                  通过本机 Firefox 或 Chrome / Edge 扩展后台同源静默刷新滚动 Cookie，全程不弹网页、不触发异地/无头风控，自动加密回写本机账号。
+                </span>
+              </div>
+
+              <div className="mb-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="mb-btn mb-btn--primary mb-btn--sm"
+                  disabled={!isRunningLike || busyId !== null}
+                  onClick={() => void handleTriggerExtensionImport()}
+                >
+                  <IconUpload size={14} />
+                  <span>从浏览器一键导入</span>
+                </button>
+                <button
+                  type="button"
+                  className="mb-btn mb-btn--sm"
+                  disabled={!isRunningLike || busyId !== null}
+                  onClick={() => void handleTriggerExtensionRefresh()}
+                >
+                  <IconRefresh size={14} />
+                  <span>立即免开网页续期</span>
+                </button>
+                <button
+                  type="button"
+                  className="mb-btn mb-btn--ghost mb-btn--sm"
+                  disabled={busyId !== null}
+                  onClick={() => void handleOpenFirefoxGuide()}
+                >
+                  <span>安装 Firefox 扩展</span>
+                </button>
+                <button
+                  type="button"
+                  className="mb-btn mb-btn--ghost mb-btn--sm"
+                  disabled={busyId !== null}
+                  onClick={() => void handleOpenChromeGuide()}
+                >
+                  <span>安装 Chrome/Edge 扩展</span>
+                </button>
+              </div>
+            </div>
+
+            {keepalive && (keepalive.instances.length > 0 || keepalive.lastSyncMs > 0) && (
+              <div className="mb-row" style={{ gap: 8, flexWrap: 'wrap', fontSize: 12 }}>
+                {keepalive.instances.map((inst) => (
+                  <span
+                    key={inst.instance_id}
+                    className={`mb-tag ${inst.connected ? 'mb-tag--brand' : ''}`}
+                  >
+                    {inst.connected ? '● ' : '○ '}
+                    {inst.browser_label || inst.browser_hint} ({inst.instance_id.slice(-6)})
+                  </span>
+                ))}
+                {keepalive.lastSyncMs > 0 && (
+                  <span className="mb-muted">
+                    最近同步：{formatTime(keepalive.lastSyncMs)}
+                    {keepalive.lastSyncSummary ? ` · ${keepalive.lastSyncSummary}` : ''}
+                  </span>
+                )}
+              </div>
+            )}
+
+            <div
+              style={{
+                borderTop: '1px solid var(--mb-outline-subtle, rgba(128,128,128,0.18))',
+                paddingTop: 12,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
+              }}
+            >
+              <div className="mb-row-between" style={{ flexWrap: 'wrap', gap: 10 }}>
+                <label className="mb-row" style={{ gap: 8, fontSize: 13, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={keepalive?.enabled ?? true}
+                    disabled={busyId === 'keepalive_cfg'}
+                    onChange={(e) => void handleSaveKeepalive({ enabled: e.target.checked })}
+                  />
+                  <span>启用后台免开网页自动续期与 401 无感恢复（同浏览器多账号共享一次刷新全组续期）</span>
+                </label>
+
+                <div className="mb-row" style={{ gap: 6 }}>
+                  <span className="mb-muted" style={{ fontSize: 12 }}>续期间隔：</span>
+                  <div className="mb-segment" role="group" aria-label="续期间隔">
+                    {[15, 30, 60].map((mins) => (
+                      <button
+                        key={mins}
+                        type="button"
+                        className="mb-segment-btn"
+                        aria-pressed={(keepalive?.syncIntervalMinutes ?? 30) === mins}
+                        disabled={busyId === 'keepalive_cfg'}
+                        onClick={() => void handleSaveKeepalive({ syncIntervalMinutes: mins })}
+                      >
+                        {mins} 分钟
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="mb-row-between" style={{ flexWrap: 'wrap', gap: 10 }}>
+                <label className="mb-row" style={{ gap: 8, fontSize: 13, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={keepalive?.autoSwitchOnQuota ?? true}
+                    disabled={busyId === 'keepalive_cfg'}
+                    onChange={(e) => void handleSaveKeepalive({ autoSwitchOnQuota: e.target.checked })}
+                  />
+                  <span>
+                    429 额度用尽自动切换下一个已启用账号并当场无感重发请求（本次会话内不再自动切回已 429 的账号，除非手动切换或全部已满）
+                  </span>
+                </label>
+              </div>
+
+              <div className="mb-row-between" style={{ flexWrap: 'wrap', gap: 10 }}>
+                <label className="mb-row" style={{ gap: 8, fontSize: 13, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={keepalive?.autoLaunchBrowserOnStartup ?? false}
+                    disabled={busyId === 'keepalive_cfg'}
+                    onChange={(e) =>
+                      void handleSaveKeepalive({ autoLaunchBrowserOnStartup: e.target.checked })
+                    }
+                  />
+                  <span>
+                    智能按需联动：启动伴侣 5 秒后若扩展未在线，自动静默拉起勾选的浏览器配置（不弹 AI Studio 网页）
+                  </span>
+                </label>
+
+                {(keepalive?.profiles?.length ?? 0) > 0 && (
+                  <button
+                    type="button"
+                    className="mb-btn mb-btn--ghost mb-btn--sm"
+                    disabled={busyId !== null}
+                    onClick={() => void handleLaunchSelectedBrowsers()}
+                  >
+                    <span>立即静默拉起勾选浏览器</span>
+                  </button>
+                )}
+              </div>
+
+              {keepalive && keepalive.profiles.length > 0 && (
+                <div className="mb-row" style={{ gap: 10, flexWrap: 'wrap', paddingLeft: 2 }}>
+                  {keepalive.profiles.map((prof) => {
+                    const checked = (keepalive.autoLaunchProfileKeys ?? []).includes(prof.profileKey);
+                    return (
+                      <label
+                        key={prof.profileKey}
+                        className="mb-row"
+                        style={{
+                          gap: 6,
+                          fontSize: 12.5,
+                          padding: '4px 10px',
+                          borderRadius: 999,
+                          border: '1px solid var(--mb-outline-subtle, rgba(128,128,128,0.22))',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={busyId === 'keepalive_cfg'}
+                          onChange={(e) => {
+                            const prev = keepalive.autoLaunchProfileKeys ?? [];
+                            const next = e.target.checked
+                              ? Array.from(new Set([...prev, prof.profileKey]))
+                              : prev.filter((k) => k !== prof.profileKey);
+                            void handleSaveKeepalive({ autoLaunchProfileKeys: next });
+                          }}
+                        />
+                        <span>{prof.displayName}</span>
+                        {prof.extensionInstalled && (
+                          <span className="mb-tag mb-tag--brand" style={{ fontSize: 11 }}>
+                            已装扩展
+                          </span>
+                        )}
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* Account List */}
       <section className="mb-section">
         <div className="mb-section-head">
-          <h2 className="mb-section-title">已添加的账号（{accounts.length}）</h2>
+          <h2 className="mb-section-title">
+            {accounts.length > 0
+              ? `已添加的账号（已启用 ${enabledCount} / 共 ${accounts.length}）`
+              : '已添加的账号（0）'}
+          </h2>
           {activeAccount && (
-            <div className="mb-row">
+            <div className="mb-row" style={{ gap: 8 }}>
+              {accounts.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    className="mb-btn mb-btn--ghost mb-btn--sm"
+                    disabled={busyId !== null || enabledCount === accounts.length}
+                    onClick={() => void handleBatchSetEnabled(true)}
+                  >
+                    <span>全部启用</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="mb-btn mb-btn--ghost mb-btn--sm"
+                    disabled={busyId !== null || enabledCount === 0}
+                    onClick={() => void handleBatchSetEnabled(false)}
+                  >
+                    <span>全部停用</span>
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 className="mb-btn mb-btn--sm"
@@ -288,91 +688,187 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
           </div>
         ) : (
           <div className="mb-list">
-            {accounts.map((acct) => {
-              const liveState =
-                acct.active && data.serviceStatus.account?.state
-                  ? data.serviceStatus.account.state
-                  : acct.state;
-              const liveModels =
-                acct.active && typeof data.serviceStatus.account?.model_count === 'number'
-                  ? data.serviceStatus.account.model_count
-                  : acct.modelCount;
-              const st = accountStateMeta(liveState);
-              const isBusy = busyId === acct.id;
+            {(() => {
+              const anchorCounts = new Map<string, number>();
+              for (const item of accounts) {
+                if (item.sessionAnchor) {
+                  anchorCounts.set(item.sessionAnchor, (anchorCounts.get(item.sessionAnchor) ?? 0) + 1);
+                }
+              }
+              const exhaustedSet = new Set(keepalive?.quotaExhaustedIds ?? []);
 
-              return (
-                <div
-                  key={acct.id}
-                  className={`mb-list-row ${acct.active ? 'mb-list-row--active' : ''}`}
-                >
-                  <div className="mb-col" style={{ gap: 6, minWidth: 0, flex: 1 }}>
-                    <div className="mb-row" style={{ gap: 8 }}>
-                      <span style={{ fontWeight: 500, fontSize: 14.5, color: 'var(--mb-ink-primary)' }}>
-                        {acct.displayName}
-                      </span>
-                      {acct.active && <span className="mb-tag mb-tag--brand">使用中</span>}
-                      <StatusBadge label={st.label} tone={st.tone} />
-                      {acct.deviceBound && (
-                        <span className="mb-tag mb-tag--warn" title="此登录方式大约 2 小时后可能失效">
-                          短期有效 (~2小时)
+              return accounts.map((acct) => {
+                const isAcctEnabled = acct.enabled !== false;
+                const liveState =
+                  acct.active && data.serviceStatus.account?.state
+                    ? data.serviceStatus.account.state
+                    : acct.state;
+                const liveModels =
+                  acct.active && typeof data.serviceStatus.account?.model_count === 'number'
+                    ? data.serviceStatus.account.model_count
+                    : acct.modelCount;
+                const st = accountStateMeta(liveState);
+                const isBusy = busyId === acct.id;
+                const siblingCount = acct.sessionAnchor ? (anchorCounts.get(acct.sessionAnchor) ?? 0) : 0;
+                const showSlotTag =
+                  typeof acct.authUser === 'number' &&
+                  (acct.authUser > 0 || siblingCount > 1 || Boolean(acct.email));
+                const isPaidTier =
+                  Boolean(acct.benefitTier) &&
+                  (acct.benefitTier!.startsWith('Pro') || acct.benefitTier!.startsWith('Ultra'));
+                const isQuotaExhaustedInSession = exhaustedSet.has(acct.id);
+
+                return (
+                  <div
+                    key={acct.id}
+                    className={`mb-list-row ${acct.active && isAcctEnabled ? 'mb-list-row--active' : ''}`}
+                    style={!isAcctEnabled ? { opacity: 0.68 } : undefined}
+                  >
+                    <div className="mb-col" style={{ gap: 6, minWidth: 0, flex: 1 }}>
+                      <div className="mb-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                        <span style={{ fontWeight: 500, fontSize: 14.5, color: 'var(--mb-ink-primary)' }}>
+                          {acct.displayName}
                         </span>
-                      )}
+                        {acct.active && isAcctEnabled && <span className="mb-tag mb-tag--brand">使用中</span>}
+                        {!isAcctEnabled && <span className="mb-tag">已停用（仅后台续期）</span>}
+                        {showSlotTag && (
+                          <span className="mb-tag" title={`同浏览器 Google 多账号槽位 u/${acct.authUser ?? 0}`}>
+                            u/{acct.authUser ?? 0}
+                          </span>
+                        )}
+                        {acct.benefitTier && (
+                          <span className={`mb-tag ${isPaidTier ? 'mb-tag--brand' : ''}`}>
+                            {acct.benefitTier}
+                          </span>
+                        )}
+                        <StatusBadge label={st.label} tone={st.tone} />
+                        {isQuotaExhaustedInSession && (
+                          <span
+                            className="mb-tag mb-tag--warn"
+                            title="本次会话内曾触发 429 限额，自动接力将跳过此账号；点击右侧「切换使用」可手动重新启用"
+                          >
+                            本次会话已 429
+                          </span>
+                        )}
+                        {acct.hasExtensionBinding ? (
+                          <span className="mb-tag mb-tag--brand" title="已绑定浏览器扩展后台免开网页持续续期">
+                            无感保活{acct.ownerBrowserLabel ? ` · ${acct.ownerBrowserLabel}` : ''}
+                            {siblingCount > 1 ? ` · 同组 ${siblingCount} 号共享` : ''}
+                          </span>
+                        ) : (
+                          acct.deviceBound && (
+                            <span className="mb-tag mb-tag--warn" title="此登录方式大约 2 小时后可能失效，建议安装上方浏览器保活扩展自动续期">
+                              短期有效 (~2小时)
+                            </span>
+                          )
+                        )}
+                      </div>
+                      <div className="mb-row mb-muted" style={{ fontSize: 12, gap: 14, flexWrap: 'wrap' }}>
+                        {acct.email && acct.displayName.toLowerCase() !== acct.email.toLowerCase() && (
+                          <span>邮箱：{acct.email}</span>
+                        )}
+                        <span>{liveModels} 个可用模型</span>
+                        <span>上次检查 {formatTime(acct.lastVerifiedAtMs)}</span>
+                        {acct.lastKeepaliveSyncAtMs ? (
+                          <span>上次续期 {formatTime(acct.lastKeepaliveSyncAtMs)}</span>
+                        ) : null}
+                        {acct.lastError && (
+                          <span style={{ color: 'var(--mb-status-error-text)' }}>错误：{acct.lastError}</span>
+                        )}
+                      </div>
                     </div>
-                    <div className="mb-row mb-muted" style={{ fontSize: 12, gap: 14 }}>
-                      <span>{liveModels} 个可用模型</span>
-                      <span>上次检查 {formatTime(acct.lastVerifiedAtMs)}</span>
-                      {acct.lastError && (
-                        <span style={{ color: 'var(--mb-status-error-text)' }}>错误：{acct.lastError}</span>
-                      )}
-                    </div>
-                  </div>
 
-                  <div className="mb-row" style={{ gap: 6 }}>
-                    {!acct.active && (
+                    <div className="mb-row" style={{ gap: 6 }}>
+                      <label
+                        title={
+                          isAcctEnabled
+                            ? '点击停用此账号（暂停对外请求与 429 自动切换账号，后台保活照常续期）'
+                            : '点击启用此账号（加入可用调度与 429 自动切换账号范围）'
+                        }
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          height: 32,
+                          padding: '0 12px',
+                          borderRadius: 9999,
+                          fontSize: 12.5,
+                          fontWeight: 500,
+                          userSelect: 'none',
+                          cursor: busyId !== null ? 'not-allowed' : 'pointer',
+                          opacity: busyId !== null ? 0.5 : 1,
+                          background: isAcctEnabled
+                            ? 'var(--mb-status-ok-surface)'
+                            : 'var(--mb-surface-ceramic-raised)',
+                          color: isAcctEnabled
+                            ? 'var(--mb-status-ok-text)'
+                            : 'var(--mb-ink-muted)',
+                          border: `1px solid ${
+                            isAcctEnabled ? 'var(--mb-status-ok-border)' : 'var(--mb-border-etched)'
+                          }`,
+                          transition:
+                            'background-color var(--mb-dur-snap) var(--mb-ease-mechanical), border-color var(--mb-dur-snap) var(--mb-ease-mechanical), color var(--mb-dur-snap) var(--mb-ease-mechanical)',
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isAcctEnabled}
+                          disabled={busyId !== null}
+                          onChange={(e) => void handleToggleAccountEnabled(acct, e.target.checked)}
+                          style={{
+                            margin: 0,
+                            cursor: busyId !== null ? 'not-allowed' : 'pointer',
+                            accentColor: 'var(--mb-status-ok)',
+                          }}
+                        />
+                        <span>{isAcctEnabled ? '已启用' : '已停用'}</span>
+                      </label>
+                      {!acct.active && isAcctEnabled && (
+                        <button
+                          type="button"
+                          className="mb-btn mb-btn--primary mb-btn--sm"
+                          disabled={isBusy}
+                          onClick={() => void handleSwitch(acct, false)}
+                        >
+                          切换使用
+                        </button>
+                      )}
                       <button
                         type="button"
-                        className="mb-btn mb-btn--primary mb-btn--sm"
-                        disabled={isBusy}
-                        onClick={() => void handleSwitch(acct, false)}
+                        className="mb-btn mb-btn--ghost mb-btn--sm"
+                        disabled={!isRunningLike || isBusy}
+                        onClick={() => void handleVerify(acct)}
+                        title="检查登录状态并刷新模型"
                       >
-                        切换使用
+                        <IconRefresh size={13} />
+                        <span>检查</span>
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      className="mb-btn mb-btn--ghost mb-btn--sm"
-                      disabled={!isRunningLike || isBusy}
-                      onClick={() => void handleVerify(acct)}
-                      title="检查登录状态并刷新模型"
-                    >
-                      <IconRefresh size={13} />
-                      <span>检查</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="mb-btn mb-btn--ghost mb-btn--sm"
-                      disabled={isBusy}
-                      onClick={() => {
-                        setRenameTarget(acct);
-                        setRenameInput(acct.displayName);
-                      }}
-                      title="修改备注名"
-                    >
-                      <IconEdit size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      className="mb-btn mb-btn--danger mb-btn--sm"
-                      disabled={isBusy}
-                      onClick={() => setDeleteTarget(acct)}
-                      title="删除账号"
-                    >
-                      <IconTrash size={13} />
-                    </button>
+                      <button
+                        type="button"
+                        className="mb-btn mb-btn--ghost mb-btn--sm"
+                        disabled={isBusy}
+                        onClick={() => {
+                          setRenameTarget(acct);
+                          setRenameInput(acct.displayName);
+                        }}
+                        title="修改备注名"
+                      >
+                        <IconEdit size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="mb-btn mb-btn--danger mb-btn--sm"
+                        disabled={isBusy}
+                        onClick={() => setDeleteTarget(acct)}
+                        title="删除账号"
+                      >
+                        <IconTrash size={13} />
+                      </button>
+                    </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              });
+            })()}
           </div>
         )}
       </section>
@@ -685,6 +1181,83 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
         <p style={{ margin: 0, fontSize: 13.5, color: 'var(--mb-ink-secondary)', lineHeight: 1.65 }}>
           这份 Cookie 绑定了原浏览器，大约 2 小时后可能会失效，失效后重新导入即可；如果希望登录状态保持更久，建议改用 Firefox 或无痕窗口登录 Google AI Studio 后再导出。
         </p>
+      </Modal>
+      {/* Firefox Extension Install Guide Modal */}
+      <Modal
+        open={firefoxGuideOpen}
+        title="安装 Firefox 扩展"
+        onClose={() => setFirefoxGuideOpen(false)}
+        footer={
+          <button
+            type="button"
+            className="mb-btn mb-btn--primary"
+            onClick={() => setFirefoxGuideOpen(false)}
+          >
+            我已了解
+          </button>
+        }
+      >
+        <div className="mb-col" style={{ gap: 10, fontSize: 13, lineHeight: 1.65 }}>
+          <div className="mb-banner">
+            已自动复制配置项 <strong>xpinstall.signatures.required</strong> 到剪贴板，并在资源管理器中选中了 <strong>ais-companion-keepalive.xpi</strong>。
+          </div>
+          <div>
+            <strong>第 1 步：</strong> 在 Firefox Developer Edition（或 Nightly / ESR）地址栏输入{' '}
+            <code>about:config</code> 回车，粘贴搜索 <code>xpinstall.signatures.required</code>，双击将其设为{' '}
+            <strong>false</strong>。
+          </div>
+          <div>
+            <strong>第 2 步：</strong> 在地址栏输入 <code>about:addons</code> 打开扩展管理页，将资源管理器里选中的{' '}
+            <strong>ais-companion-keepalive.xpi</strong> 直接拖进火狐页面点击「添加」。
+          </div>
+          <div>
+            <strong>第 3 步：</strong> 确保浏览器已登录 Google AI Studio，回到本页面点击{' '}
+            <strong>「从浏览器一键导入」</strong> 即可开启后台免开网页无感保活。
+          </div>
+          {firefoxGuidePath && (
+            <div className="mb-muted" style={{ fontSize: 12, wordBreak: 'break-all' }}>
+              扩展文件路径：{firefoxGuidePath}
+            </div>
+          )}
+        </div>
+      </Modal>
+      {/* Chrome / Edge Extension Install Guide Modal */}
+      <Modal
+        open={chromeGuideOpen}
+        title="安装 Chrome / Edge 扩展"
+        onClose={() => setChromeGuideOpen(false)}
+        footer={
+          <button
+            type="button"
+            className="mb-btn mb-btn--primary"
+            onClick={() => setChromeGuideOpen(false)}
+          >
+            我已了解
+          </button>
+        }
+      >
+        <div className="mb-col" style={{ gap: 10, fontSize: 13, lineHeight: 1.65 }}>
+          <div className="mb-banner">
+            已自动复制扩展目录路径到剪贴板，并在资源管理器中打开了 <strong>chrome-edge</strong> 扩展文件夹。
+          </div>
+          <div>
+            <strong>第 1 步：</strong> 在 Chrome 地址栏输入 <code>chrome://extensions</code>（或 Edge 输入{' '}
+            <code>edge://extensions</code>）回车，开启页面上的 <strong>「开发人员模式」</strong>。
+          </div>
+          <div>
+            <strong>第 2 步：</strong> 点击 <strong>「加载已解压的扩展程序」</strong>（Edge 为「加载解压缩的扩展」），直接粘贴路径并选中该{' '}
+            <strong>chrome-edge</strong> 文件夹。
+          </div>
+          <div>
+            <strong>第 3 步：</strong> 确保浏览器已登录 Google AI Studio，回到本页面点击{' '}
+            <strong>「从浏览器一键导入」</strong> 即可开启后台免开网页无感保活。
+          </div>
+          {chromeGuidePath && (
+            <div className="mb-muted" style={{ fontSize: 12, wordBreak: 'break-all' }}>
+              扩展目录路径：{chromeGuidePath}
+            </div>
+          )}
+        </div>
       </Modal>
     </div>
   );

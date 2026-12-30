@@ -1,105 +1,106 @@
-# AIS 本地伴侣
+# AIS 本地伴侣 v1.2.1（Windows 桌面端扩展保活与多账号增强版）
 
-**v1.2.0 正式版**在保留完整的 **全平台 SillyTavern 服务端插件（`server-plugin/`）、Windows 桌面端、Android 移动端（ARM64 APK）与双模 SillyTavern 前端扩展**基础上，正式加入 **OpenAI 图片输入（Vision）支持**（兼容 `image_url` / `input_image`、自动魔数识别、GIF 首帧转 PNG、在线通道自动复用 Google Drive 上传并在受限时无缝回退内联发送，以及 32 MiB 请求体上限），并将全端界面重构为 **Google Material 3 / Material You** 设计与**面向大众的通俗中文文案**（首页 / 账号 / 模型 / 网络 / 诊断，深浅双主题与跟随系统无缝切换）。
+`v1.2.1` 基于上游 `v1.2.0` 正式版基线扩展，严格聚焦于 **Windows (x64) 独立桌面端**，新增**纯本机浏览器扩展免开网页无感保活（Firefox / Chrome / Edge）**、**同浏览器 Google 多账号槽位（`u/0..u/N`）自动探测拆分与按邮箱匹配防错位**、**单账号独立 `Enabled` 参与开关**，以及**在线请求首字节前 401/429 单飞自愈接力机制**。
 
-## 快速导航
+本版本严格遵循 `docs/ui-contract.md` 既有宿主契约、纯内存 `StorageState` 零明文落盘不变量、`requestScheduler` 单执行槽位 FIFO 语义及 `scripts/build.py audit-release` 发行审计门禁，对 **SillyTavern 服务端插件（`server-plugin/`）、SillyTavern 双模前端扩展（`extension/`）与 Android ARM64 客户端（`android/`、`cmd/android/`）保持零侵入**。
 
-- 用户上手与排障教程：[使用教程（1.2.0）](docs/GUIDE.md)
-- 本版本详细报告与验收记录：[1.2.0 版本报告与验收记录](docs/1.2.0.md)
-- 历史版本报告：[1.1.0 全平台服务端插件报告](docs/1.1.0.md)、[1.0.0 三端统一 UI 重构报告](docs/1.0.0.md)
-- 统一设计系统规范：[Material 3 / Material You 设计规范](design-system/mineral-bloom.md)
-- 独立 UI 对接契约：[独立 UI 业务接口对接文档](docs/ui-contract.md)
-- 安装、签名更新与卸载：[安装、更新和卸载](docs/updates.md)
-- 正式发行签名与迁移规划：[正式发行签名与密钥迁移方案](docs/signing-and-migration.md)
-- 上游依赖与长期维护：[上游适配层与长期维护指南](docs/upstream-maintenance.md)
-- 酒馆宿主配置与原生构建参考：[宿主配置](docs/hosts.md)、[Android 原生构建](docs/android-native.md)
+---
 
-## 版本演进
+## 一、v1.2.1 核心新增能力
 
-- **1.2.0**（当前正式版）：新增 **OpenAI 标准图片输入（Vision）**（支持 `image_url` 对象/字符串与 `input_image` 块，按魔数识别 PNG/JPEG/WebP/GIF/BMP/TIFF/HEIC/HEIF、GIF 首帧转 PNG、单图与总解码 20 MiB 上限、最多 32 张图、单请求体 32 MiB 上限、在线 Playground 通道自动 Google Drive 上传并在受限时回退内联发送、`detail` 一致映射 `mediaResolution`）；**Web / ST 服务端插件控制台、SillyTavern 扩展、Windows 桌面端与 Android v14 APK** 全面升级为 **Google Material 3 / Material You** 明暗双主题界面与面向大众的通俗中文文案（首页 / 账号 / 模型 / 网络 / 诊断）；同步更新 6 平台原生引擎与一键安装脚本。详见 [1.2.0 版本报告](docs/1.2.0.md)。
-- **1.1.0**：新增零运行时依赖 **SillyTavern 服务端插件**（`server-plugin/`，支持 Windows / Linux / macOS / Android Termux 免 APK 运行），内置常驻 `127.0.0.1` 轻网关与 Single-Flight 请求懒唤醒、空闲休眠、Termux 按请求 `termux-wake-lock` 软保活、AES-256-GCM 加密凭据库（`master.key` + `vault.enc.json`）、SHA-256 强校验引擎下载器与 `bin/` 离线直放，以及双模自适应 SillyTavern 前端扩展与 GitHub Actions 6 平台 CI 自动构建流水线。详见 [1.1.0 版本报告](docs/1.1.0.md)。
-- **1.0.0**：建立跨三端统一设计系统 `design-system/`（Mineral Bloom Futurism / 矿花未来主义）；Windows 桌面端重构为 React 19 + TypeScript + Vite 单文件嵌入 + `.NET 10` WebView2 单文件宿主；Android 移动端重构为 Kotlin + Jetpack Compose Material 3 与原生 Canvas 仿生图形；SillyTavern 扩展重构为宿主主题自适应、零全局污染的轻量面板。详见 [1.0.0 版本报告](docs/1.0.0.md)。
-- **0.5.5**：修复 WAA/BotGuard 因硬编码 `UTC` 导致的 403（按出口自动探测并规范地区时区与语言、拒绝裸 `UTC`、支持刷新/403 重试热切节点自愈、脱敏诊断新增 `account_environment`）。详见 [0.5.5 版本报告](docs/0.5.5.md)。
-- **0.5.4**：9 态生命周期状态机、Android 合规保活与 Doze 恢复、6 层零探活健康检查、403/RPC 7 细粒度分类与有界重试遥测、双端应用内更新与断电恢复日志、冻结版 UI 契约与发行审计门禁。详见 [0.5.4 版本报告](docs/0.5.4.md)。
-- **0.5.3**：多账户独立加密管理与自动迁移、有界 FIFO 请求队列、动态模型可用性管理、统一代理配置、自定义本地端口热切换、Windows 系统托盘与开机自启。详见 [0.5.3 版本报告](docs/0.5.3.md)。
-- **0.5.2**：OpenAI 核心协议补全（流式工具调用、`response_format` 结构化输出、`thought_signature`、真实 Token `usage` 与 `finish_reason`）。详见 [0.5.2 协议报告](docs/0.5.2.md)。
-- **0.5.1**：放行现代 Chrome 设备绑定 Cookie（含 `__Secure-1PSIDRTS`）并给出短期失效提醒、修复 Android 10+ 剪贴板清理与脱敏诊断码。详见 [0.5.1 更新说明](docs/0.5.1.md)。
-- **0.5.0**：接通 Mag1cFall/AIStudio2API v0.3.16 的完整 SpiderMonkey WAA 在线链路。详见 [0.5.0 说明](docs/0.5.0.md)。
-- 早期里程碑：[0.4.0 本地账户集成](docs/0.4.0.md)、[0.3.0 账户联调](docs/0.3.0.md)、[0.2.0 离线候选版](docs/0.2.0.md)、[0.1.0 原型架构](docs/prototype.md)。
+1. **纯本机真实浏览器扩展无感保活（排除无头自动化与独立直连轮换风控）**
+   - 摒弃易触发 BotGuard / WAA 环境异常拦截的无头浏览器方案，以及易因独立 TLS/JA3 指纹并发抢占 `__Secure-1PSIDTS` 触发会话重放风控的后端直连 `RotateCookies` 方案。
+   - 所有 Google 会话续期网络请求 100% 留驻于用户本机已打开的真实浏览器 MV3 扩展后台（提供 Firefox `.xpi` 签名配置版与固定 RSA-2048 公钥的 Chrome / Edge 版），利用浏览器原生网络栈与真实 CookieJar 发起无标签页同源静默请求（`fetch('/prompts/new_chat?temporary=true', { credentials: 'include', cache: 'no-store' })`），新下发的滚动凭据经 `127.0.0.1` 回环接口同步至本地伴侣并原地热更新内存态，不中断在飞 SSE 流与多轮思维签名。
 
-## 目录结构
+2. **同浏览器 Google 多账号槽位（`u/0..u/N`）拆分与按邮箱自动匹配**
+   - 打通底层 Mag `AccountConfig.AuthUser`（驱动 `X-Goog-Authuser: {N}` 请求头）与 `camoufoxnative.Options.AuthUser`（驱动页面运行时加载 `/u/{N}/prompts/new_chat` 签发对应槽位 WAA 证明）。
+   - 全导入入口（扩展一键导入、粘贴 Cookie 文本、导入文件，含服务未启动时的 `--probe-subaccounts` 离线 CLI 模式）统一通过应用层代理拨号探测 `ogs.google.com/u/0/widget/account`、`MakerSuiteService/ListModels` 与 `GetAiStudioBenefitTier`，自动拆出同会话下所有已开通 AI Studio 的子账号、真实邮箱与订阅权益（`Free / Plus / Pro / Ultra` 及试用标记），自动跳过返回 `HTTP 403` 的受限/组织子号。
+   - `ManagedAccountVault` 优先按规范化邮箱匹配既有账号并原地更新最新 `AuthUser` 与 `SessionAnchor`（解决浏览器重登后 `u/0` ↔ `u/1` 顺序互换导致的账号错位或重复建号，同时保留用户手动修改的备注名）；同 `SessionAnchor` 拆出的兄弟子账号共享一次扩展静默刷新即可批量续期全部 `.dpapi` 密文。
 
-| 路径 | 内容 |
-|---|---|
-| `server-plugin` | 零运行时依赖 SillyTavern 服务端插件（Node.js ESM、AES-256-GCM 加密库、常驻轻网关与懒唤醒、引擎校验下载器、Termux WakeLock、内嵌单文件 Web 控制台与 77 项单元测试） |
-| `design-system` | 跨端统一设计令牌（`tokens.json`）、仿生图形语法（`bionic-symbols.json`）与生成脚本 |
-| `desktop-ui` | React 19 + TypeScript + Vite 单文件控制面板工程（同时服务于 Windows WebView2 宿主与 ST 服务端插件 Web 宿主） |
-| `internal/core` | 统一生成接口、Mag Client 装配、出口环境探测、重试策略、多账户与代理拨号核心 |
-| `internal/localapi` | 环回监听、配对认证、有界 FIFO 调度、9 态生命周期、健康检查、更新引擎与 SSE |
-| `internal/fixture`、`internal/receive` | 合成离线夹具与接收侧对照解码器 |
-| `cmd/service`、`windows` | 原生工作进程（Windows / Linux / Android Termux / macOS）、`.NET 10` WebView2 单文件宿主（`windows/desktop`）、共享控制器与安装/更新/卸载脚本 |
-| `cmd/android`、`android` | c-shared JNI 桥接、Jetpack Compose Material 3 界面（`android/app`）、前台保活服务、Keystore 加密与 APK 校验器 |
-| `extension` | SillyTavern 双模前端扩展（自动识别托管服务端插件 / 独立桌面或 APK 伴侣、自定义本地端口同步与状态检测） |
-| `native`、`scripts`、`.github` | 上游 Mag 覆盖层、多平台构建脚本（Windows / Linux / Android JNI & Termux PIE / macOS）、发行审计门禁与 GitHub Actions 发布工作流 |
-| `evidence`、`dist` | 脱敏验收证据与发行产物校验清单（`SHA256SUMS` / `SHA256SUMS-1.2.0`） |
+3. **单账号独立 `Enabled` 调度开关与首字节前 401/429 单飞自愈**
+   - **单账号 / 批量启停隔离**：维持单活跃 SpiderMonkey 运行时的低内存占用；每个账号拥有独立 `Enabled` 开关（停用当前活跃账号时自动顺延激活下一已启用账号，全部停用时调用 `account.clear_active` 安全卸载运行时；处于停用态的同锚点账号仍正常接收扩展后台保活续期，避免闲置过期）。
+   - **401 两级免开网页自愈**：在线请求首字节写出前（`firstByteMs < 0 && !sw.started`）捕获 `core.ErrAccountExpired` 时进入 `recoveryMu` 单飞锁——Stage 1 先零流量比对扩展本地最新 Cookie 指纹（2 分钟冷却），未恢复则进入 Stage 2 触发扩展后台同源静默 `fetch` 续期重载重试（5 分钟冷却；若扩展确认浏览器已退出登录则写入 5 分钟熔断并回退标准 `expireAccount`）。
+   - **429 会话粘性自动切换账号**：在线请求首字节前捕获 `core.ErrQuota` 且开启自动切换时，仅在 `Enabled == true` 且非失效/受限的账号集中选取下一候选，记录会话级 `quotaExhausted` 集合防止在同一进程会话内反复切回已限额账号，由 C# 宿主即时解密供给目标 `.dpapi` 凭据并通过 `RebindActiveAccount` 无损迁移执行槽位与排队请求后原地重发。
 
-## 运行与交付产物（1.2.0）
+4. **按需无打扰浏览器启动联动**
+   - 自动发现本机 Firefox（优先 Developer Edition / Nightly / ESR 以支持 `xpinstall.signatures.required=false` 持久化加载 `.xpi`）及 Edge / Chrome 多配置文件；伴侣服务就绪 5 秒后按需检查 `extension.status`，仅在尚无扩展在线时以无 URL 静默参数后台拉起用户勾选的浏览器配置，全程不弹任何 AI Studio 网页标签。
 
-- **SillyTavern 服务端插件（推荐全平台 / Termux 免 APK）**：
-  - 轻量跨平台包：`ais-companion-st-server-plugin-1.2.0.zip`（零 npm 依赖，解压至 ST 的 `plugins/ais-companion/` 并在 `config.yaml` 开启 `enableServerPlugins: true` 后重启 ST 即可）。启动后访问 `/api/plugins/ais-companion/ui` 打开新版 Material 3 管理界面，支持从 GitHub Release 自动下载并校验当前平台 `.gz` 引擎，或将引擎手动放入 `plugins/ais-companion/bin/` 离线即用。
-  - Android Termux 离线全量包与一键安装脚本：`ais-companion-st-server-plugin-android-arm64-1.2.0.zip`（已内置 `bin/ais-service-android-arm64`，解压即用无需额外联网下载引擎，免装独立 APK）；推荐使用 [scripts/install-termux.sh](scripts/install-termux.sh) 一键安装（兼容酒馆自启动 Termux 的 `Failsafe` 会话，自动找酒馆目录、校验解压并开启 `enableServerPlugins: true`，全程免动文件管理器，详见 [使用教程](docs/GUIDE.md)）。
-  - 单文件原生引擎（确定性 `mtime=0` `.gz`）：本机实编并校验 `ais-service-windows-amd64-1.2.0.gz`、`ais-service-android-arm64-1.2.0.gz`、`ais-service-linux-amd64-1.2.0.gz`；全量 6 平台引擎（含 `linux-arm64`、`darwin-arm64`、`darwin-amd64`）由 GitHub Actions（`.github/workflows/release-server-plugin.yml`）在打 `v1.2.0` 标签时构建并发布至同一 Release 供插件按 `SHA256SUMS-1.2.0` 强校验拉取。
-- **Windows x64 独立桌面端**：解压 `ais-companion-windows-x64-1.2.0.zip`，可直接便携运行单文件 `AIS Companion.exe`（需系统内置 Edge WebView2 运行时与 .NET 10 Desktop Runtime，Windows 11 默认自带 WebView2），或运行 `Install.ps1` 安装到当前用户并注册开始菜单快捷方式与 `ais-companion://open`；已安装 `0.4.0–1.1.0` 的用户可通过 `Update.ps1` 执行运行中优雅关闭、多指纹证书轮转与带断电恢复日志的安全更新；`Uninstall.ps1` 可关闭伴侣并清理程序与本地数据。当前开发发行包为未商业代码签名的测试安装包，正式签名迁移方案见 [签名与迁移方案](docs/signing-and-migration.md)。
-- **Android ARM64 独立客户端**：安装 `ais-companion-android-arm64-mag-v14-debug.apk`（`versionName=1.2.0`，`versionCode=14`，16 KiB ELF/ZIP 对齐，同本地开发密钥签名，支持从 `0.4.0–1.1.0` 同签名无损覆盖升级并自动保留/迁移账户与配对密钥）。打开应用导入账号后在「首页」点击「启动服务」，通知栏常驻并支持停止入口；建议在系统电池设置中设为不限制后台电量。
-- **SillyTavern 前端扩展（双模）**：解压 `ais-companion-st-extension-1.2.0.zip` 至用户目录 `extensions/ais-companion/`（或直接从 [ais-companion-st-extension](https://github.com/wthora597-creator/ais-companion-st-extension) 安装/更新），自动继承当前酒馆深浅主题，启动时自动探测 `/api/plugins/ais-companion/meta` 切换「托管模式」（支持非环回局域网安全启停与打开内嵌管理界面）或「独立模式」（兼容桌面端/APK 环回端点）。
-- **在线账户、安全边界与离线自检**：支持导入本人 Google AI Studio 凭据（Playwright `storage_state.json`、Cookie-Editor JSON、Netscape `cookies.txt` 或单行 `Cookie:` 请求头，上限 256 KiB），并在本机加密保存（Windows DPAPI / Android Keystore / ST 服务端插件 AES-256-GCM 独立加密库），绝不上传第三方或写入诊断报告。默认监听严格环回端点 `http://127.0.0.1:41891/v1`（支持 `1024-65535` 热切换与回滚）、统一代理模式（跟随系统 / 直连 / HTTP / HTTPS / SOCKS5）、有界 FIFO 队列及内置 `ais-offline` 离线自检模型，详细步骤见 [使用教程](docs/GUIDE.md)。
+---
 
-## 构建和复验
+## 二、控制与数据平面交互时序
 
-以下构建与门禁命令主要在 Windows PowerShell 中执行（Android Mag JNI `.so`、Android Termux ARM64 PIE 与 Linux x64 原生引擎在 Linux / WSL2 中构建；macOS 原生引擎在 GitHub Actions `macos-*` Runner 中构建）。
+```mermaid
+sequenceDiagram
+    participant Ext as "Browser MV3 Worker (Firefox / Chromium)"
+    participant Guard as "localapi /companion/extension/* (Loopback + Origin Guard)"
+    participant Core as "Mag Online Runtime (MemoryStorage + SpiderMonkey)"
+    participant Host as "Windows C# Host (ManagedAccountVault DPAPI)"
+    participant Upstream as "Google AI Studio (MakerSuite / WAA)"
 
-```powershell
-# 1. Windows x64 完整构建（含 Go -race 测试、Mag 生命周期回归、design-system、desktop-ui 与 .NET 10 单文件打包）
-python -X utf8 scripts/build.py windows --go <go.exe> --mingw <llvm-mingw-20261020-ucrt-x86_64>
-
-# 2. Android ARM64 Mag 原生库构建（Linux / WSL2，NDK r30）与 Jetpack Compose APK v14 打包（Windows）
-# bash scripts/build-android-mag.sh <ndk-r30> <deps> <moz-obj> <out/libais-1.2.0-arm64.so> aarch64
-python -X utf8 scripts/build.py android --go <go.exe> --sdk <sdk> --java <jdk21> --mag-library .work/out/libais-1.2.0-arm64.so
-
-# 3. 多平台原生引擎确定性 .gz 压缩与 engine-manifest.json SHA-256 回填
-# Linux / WSL2 原生引擎编译参考：
-#   bash scripts/build-service-android.sh <ndk-r30> <deps> <moz-obj> dist/engines-1.2.0/ais-service-android-arm64 aarch64
-#   bash scripts/build-service-linux.sh <goroot> <work-dir> dist/engines-1.2.0/ais-service-linux-amd64 amd64
-python -X utf8 scripts/build.py engine-gz --platform windows-amd64 --binary dist/windows-1.2.0/ais-service.exe --update-manifest
-python -X utf8 scripts/build.py engine-gz --platform android-arm64 --binary dist/engines-1.2.0/ais-service-android-arm64 --update-manifest
-python -X utf8 scripts/build.py engine-gz --platform linux-amd64 --binary dist/engines-1.2.0/ais-service-linux-amd64 --update-manifest
-
-# 4. ST 服务端插件、ST 前端扩展、源码归档、校验和与发行审计门禁
-python -X utf8 scripts/build.py server-plugin --skip-ui-build --bundle-platform android-arm64 --bundle-binary dist/engines-1.2.0/ais-service-android-arm64
-python -X utf8 scripts/build.py extension
-python -X utf8 scripts/build.py source
-python -X utf8 scripts/build.py checksums
-python -X utf8 scripts/build.py audit-release --require-artifacts
-
-# 5. 核心测试、服务端插件全套单测与烟雾回归
-npm --prefix server-plugin test
-go test -race -count=1 ./internal/... ./cmd/service
-python -X utf8 scripts/smoke.py --service dist/windows-1.2.0/ais-service.exe --port 41894
-pwsh -File scripts/windows-v054-test.ps1
-pwsh -File scripts/windows-update-test.ps1 -BaselineVersion 1.1.0 -CandidateVersion 1.2.0 -Live
-pwsh -File scripts/windows-ui-test.ps1 -PackageDirectory dist/windows-1.2.0
-pwsh -File scripts/windows-v053-test.ps1 -PackageDirectory dist/windows-1.2.0
+    Ext->>Guard: GET /companion/extension/wait (25s Long-Poll)
+    Note over Guard,Core: 定时续期周期到达 / 或在线请求首字节前捕获 HTTP 401
+    Guard-->>Ext: { refresh_requested: true, silent_fetch: true, force_tab: false }
+    Ext->>Upstream: 同源静默 fetch /prompts/new_chat?temporary=true (原生 TLS + CookieJar)
+    Upstream-->>Ext: 200 OK + Set-Cookie (__Secure-1PSIDTS / SIDCC)
+    Ext->>Guard: POST /companion/extension/sync (剥离遥测噪声 Cookie)
+    Guard->>Core: CompanionUpdateAccountCookies (原地热替换内存态与 goWAARuntime.session)
+    Guard->>Host: ctrl_event extension_cookies_synced (匹配同 SessionAnchor 全组兄弟账号)
+    Host->>Host: ProtectedData.Protect(AccountPurpose(id)) 原子覆写 accounts/<id>.dpapi
 ```
 
-### 工具链说明
+---
 
-- **ST 服务端插件链**：仅需 Node.js `>=18.18.0`（零运行时第三方 npm 依赖，`node --test` 执行 77 项单元与集成测试）；控制台页面由 `desktop-ui` 构建为单文件 `index.html` 并同步至 `server-plugin/ui/index.html`；原生引擎在 Linux / WSL2 下由 `scripts/build-service-android.sh`（NDK r30 PIE 可执行文件，零 `libc++_shared.so`）与 `scripts/build-service-linux.sh`（静态 musl 或 glibc）编译，macOS 引擎由 `scripts/build-service-macos.sh` 在 GitHub Actions `macos-14` / `macos-15-intel` 编出。
-- **Windows 完整链**：Go 1.27.4 + llvm-mingw 20261020 UCRT（[llvm-mingw 发布页](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261020)）+ Node.js / pnpm（构建 `desktop-ui` 单文件前端）+ `.NET 10 SDK`（发布单文件 WebView2 宿主 `AIS Companion.exe`），锁定 Mag `v0.3.16`、SpiderMonkey `v158.0.1-aistudio2api.2` 与 `libwebp` `v1.6.0-aistudio2api.1` 的 Git 提交号及发布资产 SHA-256。构建工作树与依赖缓存在 `.work/`；`scripts/build.py windows` 会先跑通 Go 竞态测试与 Mag 离线生命周期测试，再生成 `dist/ais-companion-windows-x64-1.2.0.zip`（加 `--legacy-ui` 可回退至传统 WinForms 编译）。
-- **Android Mag 完整链**：Go 1.27.4 + NDK r30（`scripts/build-android-mag.sh` 静态链接 Bionic SpiderMonkey 与 `libwebp` 并强制断言所有 `PT_LOAD` 对齐 `0x4000` 且零 `libc++_shared.so` 依赖）+ JDK 21 + Gradle 8.7（AGP 8.5.2 / Kotlin 2.0.21 / Jetpack Compose）+ Android SDK 平台 36 / Build Tools 36.0.0（`scripts/build.py android` 打包并校验 ELF Machine/16 KiB 对齐、ZIP 16 KiB 对齐与本地开发密钥 v2/v3 签名）。复用 `.work/android/debug.jks` 可保证同签名覆盖升级。详情见 [Android 原生构建](docs/android-native.md)。
-- **离线便携回退链（可选）**：纯 Go（`go.mod` 基线 `go 1.26.6`）可直接运行无 CGO 便携版测试；`scripts/build.py android` 在不传 `--mag-library` 时可构建轻量离线接收侧夹具 APK，`scripts/build.py probe-android-runtime` 用于复验上游 Linux ARM64 静态库在 Bionic 下的链接负例。
+## 三、代码变更清单（相对于上游 `v1.2.0` 动了哪些地方）
 
-### 专项验收与真宿主联调
+为便于代码审查与上游合入评估，以下按**「纯新增独立模块」**与**「对既有 `v1.2.0` 文件的增量改动点」**两部分完整列出所有涉及文件：
 
-- **发行门禁**：`python -X utf8 scripts/build.py audit-release --require-artifacts` 自动校验版本全链路一致（Go 核心、桌面端程序集/清单/常量、`Install.ps1`、前端扩展清单、服务端插件 `package.json` 零依赖与 `engine-manifest.json` 哈希一致、`server-plugin/ui/index.html` 与 `desktop-ui/dist/index.html` 字节一致、文档与默认 APK Manifest/DEX/签名/16 KiB 对齐）、ZIP/payload 内容一致、校验和一致以及零凭据/私钥/Keystore/`.data`/`master.key`/`vault.enc.json` 泄漏。
-- **ST 服务端插件测试**：`npm --prefix server-plugin test` 覆盖 7 个测试套件共 77 项测试（平台探测、AES-256-GCM 加密与防篡改、WakeLock 引用计数与安全超时、引擎 SHA-256 强校验下载与代理隧道、Single-Flight 懒唤醒与零缓冲 SSE 流、多用户管理员权限边界、双模前端扩展与真实 `ais-service.exe` 冒烟闭环）。
-- **Windows / Android / 宿主回归**：详见 [1.2.0 版本报告](docs/1.2.0.md) 与 [宿主配置](docs/hosts.md)。
+### 1. 纯新增独立模块（零历史冲突）
+
+| 新增路径 | 模块职责 |
+| :--- | :--- |
+| `extensions/firefox/*`<br/>`extensions/chrome-edge/*`<br/>`scripts/pack_keepalive_extensions.py` | 纯本机环回 MV3 保活扩展源码与确定性打包脚本。Firefox 版支持多容器 `cookieStoreId` 遍历并打包为 `ais-companion-keepalive.xpi`（Gecko ID `keepalive@ais-companion.local`）；Chrome / Edge 版内置固定 RSA-2048 公钥（派生恒定扩展 ID `fcfaijebhjnofkikoamkedmabfmmfgam`）。 |
+| `internal/core/keepalive_cookies.go`<br/>`internal/core/keepalive_cookies_test.go` | 扩展上报 Cookie 的遥测项剥离、核心登录态校验、跨格式一致的 16 位非敏感 `SessionAnchor`（`SAPISID` SHA-256 截断摘要）与滚动凭据指纹计算，以及对应单元测试。 |
+| `internal/core/multi_account_probe.go` | 同会话 Google 多账号槽位（`u/0..u/N`）并发安全探活器：复用伴侣统一代理拨号器（直连 / 系统 / HTTP / HTTPS / SOCKS5）解析 `OGS` 邮箱映射并校验 `MakerSuiteService/ListModels` 与 `GetAiStudioBenefitTier`，自动跳过 `HTTP 403` 无权限子号，断网时优雅降级保留 `u/0`。 |
+| `internal/localapi/extension_bridge.go`<br/>`internal/localapi/extension_bridge_test.go` | `/companion/extension/{config,wait,sync,import-all,report}` 环回与 `Origin` 双重守卫、25s 长轮询指令分发、同 `SessionAnchor` 全组同步、首字节前 401 两级自愈、首字节前 429 限定 `Enabled` 候选集的会话粘性切号协调器，以及 `-race` 竞态单元测试。 |
+| `windows/BrowserKeepAliveHost.cs` | Windows 本机 Firefox（Developer / Nightly / ESR / Release）`profiles.ini` 与 Edge / Chrome `Local State` 多配置扫描、扩展安装目录定位与无网页标签静默进程拉起。 |
+
+### 2. 对既有 `v1.2.0` 文件的增量改动点
+
+| 所在分层 | 修改文件 | 具体改动位置与逻辑说明 |
+| :--- | :--- | :--- |
+| **Mag 内存覆盖层** | `native/mag/companion_online.go.txt` | 新增 `CompanionUpdateAccountCookies`：校验 `next.Validate()` 后依次原子更新 `companionMemoryStorage`、`Account.StorageState`（持 `acct.runtimeMu`）及活跃 `goWAARuntime.session.state`（持 `goRT.session.mu`，保留既有 LocalStorage `Origins`），清理空闲连接池而不重建 SpiderMonkey Worker。 |
+| **Go 核心与入口** | `internal/core/core.go`<br/>`internal/core/account.go`<br/>`internal/core/account_mag.go`<br/>`cmd/service/main.go` | `core.go` 版本常量升级至 `1.2.1`；`RuntimeConfig` 新增 `AuthUser` 字段并定义 `CookieHotUpdater` 接口；`account_mag.go` 将 `AuthUser` 透传至 `AccountConfig.AuthUser` 与 `camoufoxnative.Options.AuthUser` 并实现 `UpdateCookies`；`cmd/service/main.go` 新增 `--probe-subaccounts` 一次性离线探活子命令（从 `stdin` 读入上限受控的 Base64 凭据并输出拆分结果）。 |
+| **Go 本地网关与调度** | `internal/localapi/server.go`<br/>`internal/localapi/account.go`<br/>`internal/localapi/scheduler.go`<br/>`internal/localapi/control.go` | • `server.go`：注册 `/companion/extension/*` 路由（**公开 `/v1/*` 拒绝任意 `Origin` 的既有策略零改动**）；在 `chat()` 首字节写出前接入 `tryRecoverExpiredSession`（401）与 `tryFailoverOnQuota`（429），并在 429 切号前先注销 `stopOnSessionEnd`、释放 `bound.requests.Done()`，避免 `stopAccountLocked()` 排空等待自锁。<br/>• `account.go`：新增 `SetActiveAccountWithSlot`、`VerifyAccountWithSlot` 与不中断排队请求的 `activateQuotaFailoverAccount`；`Refresh()` 接入 401 扩展恢复。<br/>• `scheduler.go`：新增 `RebindActiveAccount`，在 429 切号后原子更新当前执行槽位与 FIFO 队列等待项的 `accountID`。<br/>• `control.go`：`account.set_active` / `account.verify` 支持可选 `auth_user`，新增 `account.probe_subaccounts` 与 `extension.*` 控制通道命令。 |
+| **Windows C# 宿主** | `windows/ManagedAccount.cs`<br/>`windows/AppConfig.cs`<br/>`windows/Companion.cs`<br/>`windows/CompanionController.cs`<br/>`windows/desktop/DesktopShellForm.cs`<br/>`windows/desktop/AisCompanionDesktop.csproj`<br/>`windows/AISCompanion.manifest`<br/>`windows/Install.ps1` | • `ManagedAccount.cs`：`AccountRecord` 新增 `Email`、`AuthUser`、`BenefitTier`、`CustomNamed`、`Enabled`、`SessionAnchor` 等向后兼容字段；新增按邮箱优先匹配的 `UpsertImportedSubAccount` 与单号/批量 `SetEnabled`。<br/>• `AppConfig.cs`：新增扩展保活开关、续期间隔、自动拉起浏览器 Profile 列表与 `AutoSwitchOnQuota` 持久化项。<br/>• `Companion.cs`：全导入入口接入多账号探活拆分；处理扩展同步事件批量更新同锚点 `.dpapi`；处理 `quota_failover_requested` 即时解密投递目标账号凭据并清零临时字节；停用活跃号时自动顺延下一已启用账号；服务就绪 5 秒后按需静默拉起浏览器；版本号升至 `1.2.1`。<br/>• `CompanionController.cs` / `DesktopShellForm.cs`：向 WebView2 前端桥接保活与账号启停操作。<br/>• `AisCompanionDesktop.csproj` / `AISCompanion.manifest` / `Install.ps1`：构建发布与安装阶段同步打包 `extensions/` 目录并更新 `1.2.1` 清单版本。 |
+| **桌面 UI 与构建脚本** | `desktop-ui/package.json`<br/>`desktop-ui/src/bridge/types.ts`<br/>`desktop-ui/src/bridge/host.ts`<br/>`desktop-ui/src/App.tsx`<br/>`desktop-ui/src/pages/AccountsPage.tsx`<br/>`scripts/build.py` | • `AccountsPage.tsx`：严格受 `!host.isServerPlugin && hostCapabilities.kind === 'windows-desktop'` 门控，在「账号」页顶部内嵌扩展保活与 429 自动切换配置卡片（「安装 Firefox 扩展」「安装 Chrome/Edge 扩展」引导弹窗），账号列表行新增 `u/N` 槽位与订阅等级徽章、单账号 `已启用 / 已停用` 胶囊开关及批量启停按钮。<br/>• `build.py`：`build_windows` 集成 `pack_keepalive_extensions` 产物；`audit_release` 纳入 `extensions/` 安全与版本一致性审计；桌面端与核心构建版本号同步至 `1.2.1`。 |
+
+---
+
+## 四、既有安全与架构不变量核对
+
+- **环回与跨站防护边界未放宽**：公开 `/v1/models`、`/v1/chat/completions`、`/v1/diagnostics` 保持 `Origin != ""` 即 `403`；新增 `/companion/extension/*` 强制校验 `ip.IsLoopback()`、一旦携带任何反向代理转发头（`X-Forwarded-For` / `Forwarded` / `Cf-Connecting-Ip` 等）立即拒绝，且仅放行 `moz-extension://<uuid>` 与固定公钥派生的 `chrome-extension://fcfaijebhjnofkikoamkedmabfmmfgam`（每个 `instance_id` 首次握手绑定 `Origin` 防跨扩展伪造）。
+- **零明文凭据落盘**：Go 侧仅在 `companionMemoryStorage` 内存中维护与热替换 `StorageState`；持久化全权经私有 `stdin/stdout` 控制通道交由 C# `ManagedAccountVault` 使用 `ProtectedData.Protect(..., AccountPurpose(accountId), CurrentUser)` 原子写入 `.dpapi`；所有单测夹具统一采用 `ais-canary-*` 合成前缀。
+- **跨端宿主契约完全兼容**：前端新增控件仅在 `windows-desktop` 宿主能力下挂载，不改变一级导航结构，`server-plugin/ui/index.html` 与 `desktop-ui/dist/index.html` 保持字节级一致且在酒馆服务端插件模式下不渲染任何桌面专属保活控件。
+
+---
+
+## 五、构建与回归复验（1.2.1）
+
+```powershell
+# 1. 核心与扩展桥接竞态单测（覆盖多槽位探测、403 跳过、CSRF 拦截、同锚点同步、429 跨号接力与 Enabled 隔离）
+go test -race -count=1 ./internal/... ./cmd/service
+
+# 2. Windows x64 独立桌面端完整构建（含 Mag SpiderMonkey 离线生命周期回归、desktop-ui 单文件构建、.NET 10 发布与扩展打包）
+python -X utf8 scripts/build.py windows --go <go.exe> --mingw <llvm-mingw-20261020-ucrt-x86_64>
+
+# 3. SpiderMonkey 在线引擎初始化冒烟与发行审计门禁
+python -X utf8 scripts/smoke.py --service dist/windows-1.2.1/ais-service.exe --port 41894
+python -X utf8 scripts/build.py audit-release
+```
+
+---
+
+## 六、项目原有文档与历史版本导航
+
+- **使用与运维文档**：[使用教程](docs/GUIDE.md) · [独立 UI 业务接口契约](docs/ui-contract.md) · [Material 3 设计规范](design-system/mineral-bloom.md) · [宿主配置](docs/hosts.md) · [安装、更新和卸载](docs/updates.md) · [正式发行签名与迁移方案](docs/signing-and-migration.md) · [上游适配层与长期维护指南](docs/upstream-maintenance.md) · [Android 原生构建](docs/android-native.md)
+- **历史版本报告**：[1.2.0 Vision 与 Material 3 重构](docs/1.2.0.md) · [1.1.0 全平台服务端插件](docs/1.1.0.md) · [1.0.0 三端统一 UI 重构](docs/1.0.0.md) · [0.5.5 出口环境自愈](docs/0.5.5.md) · [0.5.4 状态机与健康检查](docs/0.5.4.md) · [0.5.3 多账户与队列](docs/0.5.3.md) · [0.5.2 OpenAI 核心协议](docs/0.5.2.md) · [0.5.1 设备绑定 Cookie](docs/0.5.1.md) · [0.5.0 Mag 在线链路](docs/0.5.0.md)

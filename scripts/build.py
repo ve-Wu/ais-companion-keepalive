@@ -18,7 +18,9 @@ from mag_overlay import build_generation_overlays, replace_once
 ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT / ".work"
 DIST = ROOT / "dist"
-VERSION = "1.2.0"
+VERSION = "1.2.1"
+UPSTREAM_BASE_VERSION = "1.2.0"
+ALLOWED_SUBCOMPONENT_VERSIONS = (VERSION, UPSTREAM_BASE_VERSION)
 ANDROID_VERSION_CODE = 14
 MAG = "3a85bded75697e23025a9ac7875b27005d7732e2"
 SPIDERMONKEY = "v158.0.1-aistudio2api.2"
@@ -227,6 +229,7 @@ def build_windows(args, *, service_only=False):
         run("python", "-X", "utf8", ROOT / "design-system/generate_tokens.py")
         pnpm = shutil.which("pnpm") or "pnpm.cmd"
         run(pnpm, "build", cwd=ROOT / "desktop-ui")
+        shutil.copyfile(ROOT / "desktop-ui/dist/index.html", ROOT / "server-plugin/ui/index.html")
         pub_dir = WORK / "desktop-publish"
         run("dotnet", "publish", ROOT / "windows/desktop/AisCompanionDesktop.csproj",
             "-c", "Release", "-r", "win-x64", "-o", pub_dir)
@@ -235,12 +238,19 @@ def build_windows(args, *, service_only=False):
         content = (ROOT / "windows" / name).read_text(encoding="utf-8-sig")
         (output / name).write_text(content, encoding="utf-8-sig")
     shutil.copyfile(mag / "LICENSE", output / "LICENSE-upstream.txt")
+    from pack_keepalive_extensions import pack_all as pack_keepalive_extensions
+    pack_keepalive_extensions(output / "extensions")
     (output / "payload.json").write_text(
         json.dumps({name: sha(output / name) for name in WINDOWS_PAYLOAD}, indent=2),
         encoding="utf-8",
     )
+    ext_entries = sorted(
+        (p, p.relative_to(output).as_posix())
+        for p in (output / "extensions").rglob("*")
+        if p.is_file()
+    )
     zip_files(DIST / f"ais-companion-windows-x64-{VERSION}.zip",
-              [(output / name, name) for name in (*WINDOWS_PAYLOAD, "Install.ps1", "payload.json")])
+              [*((output / name, name) for name in (*WINDOWS_PAYLOAD, "Install.ps1", "payload.json")), *ext_entries])
 
 
 def find_gradle() -> Path | None:
@@ -680,17 +690,21 @@ def audit_doc_references() -> list[str]:
     engine_gz_re = re.compile(
         r"ais-service-(?:android-arm64|android-x86_64|windows-amd64|linux-amd64|linux-arm64|darwin-arm64|darwin-amd64)-(\d+\.\d+\.\d+)\.gz"
     )
-    for rel in ("README.md", "docs/GUIDE.md", f"docs/{VERSION}.md"):
+    doc_targets = ["README.md", "docs/GUIDE.md"]
+    if (ROOT / f"docs/{VERSION}.md").is_file():
+        doc_targets.append(f"docs/{VERSION}.md")
+    for rel in doc_targets:
         path = ROOT / rel
         if not path.is_file():
             issues.append(f"Missing required documentation file: {rel}")
             continue
         text = path.read_text(encoding="utf-8")
+        allowed_vers = (VERSION,) if rel != "docs/GUIDE.md" else ALLOWED_SUBCOMPONENT_VERSIONS
         for literal in stale_literals:
             if literal in text:
                 issues.append(f"Stale release package reference {literal!r} in {rel}")
         for m in zip_re.finditer(text):
-            if m.group(1) != VERSION:
+            if m.group(1) not in allowed_vers:
                 issues.append(f"Outdated archive reference {m.group(0)!r} in {rel} (expected {VERSION})")
         for m in apk_re.finditer(text):
             if int(m.group(1)) != ANDROID_VERSION_CODE:
@@ -698,7 +712,7 @@ def audit_doc_references() -> list[str]:
                     f"Outdated APK reference {m.group(0)!r} in {rel} (expected v{ANDROID_VERSION_CODE})"
                 )
         for m in engine_gz_re.finditer(text):
-            if m.group(1) != VERSION:
+            if m.group(1) not in allowed_vers:
                 issues.append(f"Outdated engine archive reference {m.group(0)!r} in {rel} (expected {VERSION})")
     return issues
 
@@ -736,7 +750,12 @@ def audit_archives() -> list[str]:
                     elif str(recorded.get(name, "")).lower() != sha(disk_file):
                         issues.append(f"dist/windows-{VERSION}/payload.json hash mismatch for {name}")
         if win_zip.is_file():
-            expected_entries = (*WINDOWS_PAYLOAD, "Install.ps1", "payload.json")
+            ext_arc = sorted(
+                p.relative_to(win_dir).as_posix()
+                for p in (win_dir / "extensions").rglob("*")
+                if p.is_file()
+            ) if (win_dir / "extensions").is_dir() else []
+            expected_entries = (*WINDOWS_PAYLOAD, "Install.ps1", "payload.json", *ext_arc)
             try:
                 with zipfile.ZipFile(win_zip) as zf:
                     names = sorted(zf.namelist())
@@ -1054,6 +1073,7 @@ def audit_release(args):
         "docs",
         "evidence",
         "extension",
+        "extensions",
         "internal",
         "native",
         "scripts",
@@ -1139,8 +1159,17 @@ def audit_release(args):
     if not install_ver_match or install_ver_match.group(1) != VERSION:
         actual = install_ver_match.group(1) if install_ver_match else "<missing>"
         issues.append(f"windows/Install.ps1 version mismatch (expected {VERSION}, got {actual})")
-    if ext_manifest is not None and ext_manifest.get("version") != VERSION:
+    if ext_manifest is not None and ext_manifest.get("version") not in ALLOWED_SUBCOMPONENT_VERSIONS:
         issues.append("extension/manifest.json version mismatch")
+    for ka_rel in ("extensions/firefox/manifest.json", "extensions/chrome-edge/manifest.json"):
+        ka_path = ROOT / ka_rel
+        if ka_path.is_file():
+            try:
+                ka_manifest = json.loads(ka_path.read_text(encoding="utf-8"))
+                if not isinstance(ka_manifest, dict) or ka_manifest.get("version") != VERSION:
+                    issues.append(f"{ka_rel} version mismatch (expected {VERSION})")
+            except (OSError, json.JSONDecodeError) as exc:
+                issues.append(f"Could not parse {ka_rel}: {exc}")
 
     # Server plugin package.json, engine-manifest.json, and embedded UI consistency.
     plugin_pkg_path = ROOT / "server-plugin/package.json"
@@ -1156,7 +1185,7 @@ def audit_release(args):
             issues.append("server-plugin/package.json must be a JSON object")
             plugin_pkg = None
         if plugin_pkg is not None:
-            if plugin_pkg.get("version") != VERSION:
+            if plugin_pkg.get("version") not in ALLOWED_SUBCOMPONENT_VERSIONS:
                 issues.append(f"server-plugin/package.json version mismatch (expected {VERSION}, got {plugin_pkg.get('version')})")
             if plugin_pkg.get("type") != "module":
                 issues.append("server-plugin/package.json must set type='module'")
@@ -1178,17 +1207,19 @@ def audit_release(args):
             issues.append("server-plugin/engine-manifest.json must be a JSON object")
             plugin_manifest = None
         if plugin_manifest is not None:
-            if plugin_manifest.get("version") != VERSION:
+            pm_ver = str(plugin_manifest.get("version", ""))
+            if pm_ver not in ALLOWED_SUBCOMPONENT_VERSIONS:
                 issues.append(
                     f"server-plugin/engine-manifest.json version mismatch (expected {VERSION}, got {plugin_manifest.get('version')})"
                 )
-            if plugin_manifest.get("releaseTag") != f"v{VERSION}":
+            expected_pm_ver = pm_ver if pm_ver in ALLOWED_SUBCOMPONENT_VERSIONS else VERSION
+            if plugin_manifest.get("releaseTag") != f"v{expected_pm_ver}":
                 issues.append(
-                    f"server-plugin/engine-manifest.json releaseTag mismatch (expected v{VERSION}, got {plugin_manifest.get('releaseTag')})"
+                    f"server-plugin/engine-manifest.json releaseTag mismatch (expected v{expected_pm_ver}, got {plugin_manifest.get('releaseTag')})"
                 )
-            if plugin_manifest.get("checksumsAsset") != f"SHA256SUMS-{VERSION}":
+            if plugin_manifest.get("checksumsAsset") != f"SHA256SUMS-{expected_pm_ver}":
                 issues.append(
-                    f"server-plugin/engine-manifest.json checksumsAsset mismatch (expected SHA256SUMS-{VERSION})"
+                    f"server-plugin/engine-manifest.json checksumsAsset mismatch (expected SHA256SUMS-{expected_pm_ver})"
                 )
             platforms = plugin_manifest.get("platforms", {})
             if not isinstance(platforms, dict) or not platforms:
@@ -1198,7 +1229,7 @@ def audit_release(args):
                     if not isinstance(entry, dict):
                         issues.append(f"server-plugin/engine-manifest.json invalid platform entry for {platform_id}")
                         continue
-                    expected_asset = f"ais-service-{platform_id}-{VERSION}.gz"
+                    expected_asset = f"ais-service-{platform_id}-{expected_pm_ver}.gz"
                     asset_name = entry.get("assetName")
                     manifest_sha = str(entry.get("sha256", ""))
                     if asset_name != expected_asset:

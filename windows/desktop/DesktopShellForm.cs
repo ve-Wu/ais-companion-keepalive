@@ -387,6 +387,16 @@ namespace AisCompanion {
                 HandleCopyPairingOnUiThread(id);
                 return;
             }
+            if (action == "keepalive.open_guide") {
+                string targetBrowser = GetString(parameters, "browser", "firefox");
+                var res = controller.OpenExtensionGuide(targetBrowser);
+                object clipVal;
+                if (res != null && res.TryGetValue("clipboardText", out clipVal) && clipVal != null) {
+                    CopyPlainText(Convert.ToString(clipVal, CultureInfo.InvariantCulture) ?? "");
+                }
+                SendReply(id, true, res);
+                return;
+            }
 
             // All controller / IPC / DPAPI / Network actions execute on ThreadPool to never block UI message loop.
             Task.Run(() => ExecuteActionAsync(id, action, parameters));
@@ -502,6 +512,33 @@ namespace AisCompanion {
                         bool deleted = controller.DeleteAccount(GetString(p, "accountId", ""), GetBool(p, "forceCancel", true));
                         SendReply(id, deleted, new Dictionary<string, object> { { "deleted", deleted } },
                             deleted ? "" : "delete_failed", deleted ? "" : "删除账户失败，请稍后重试。");
+                        break;
+                    }
+
+                    case "accounts.set_enabled": {
+                        var res = controller.SetAccountEnabled(
+                            GetString(p, "accountId", ""),
+                            GetBool(p, "enabled", true),
+                            GetBool(p, "forceCancel", true));
+                        if (res == null) {
+                            SendReply(id, false, null, "not_found", "未找到指定账户。");
+                        } else {
+                            var rec = res.ContainsKey("account") ? res["account"] as AccountRecord : null;
+                            SendReply(id, true, new Dictionary<string, object> {
+                                { "account", rec != null ? SerializeAccount(rec) : null },
+                                { "activeAccountId", res.ContainsKey("activeAccountId") ? res["activeAccountId"] : "" },
+                                { "switchedToNext", res.ContainsKey("switchedToNext") && Convert.ToBoolean(res["switchedToNext"], CultureInfo.InvariantCulture) },
+                                { "allDisabled", res.ContainsKey("allDisabled") && Convert.ToBoolean(res["allDisabled"], CultureInfo.InvariantCulture) }
+                            });
+                        }
+                        break;
+                    }
+
+                    case "accounts.batch_set_enabled": {
+                        var res = controller.BatchSetAccountsEnabled(
+                            GetBool(p, "enabled", true),
+                            GetBool(p, "forceCancel", true));
+                        SendReply(id, true, res);
                         break;
                     }
 
@@ -635,6 +672,33 @@ namespace AisCompanion {
                         ForwardRpc(id, controller.CancelUpdateDownload());
                         break;
 
+                    case "keepalive.status":
+                        SendReply(id, true, controller.GetKeepaliveStatus());
+                        break;
+
+                    case "keepalive.update_config": {
+                        var profileKeys = GetStringList(p, "autoLaunchProfileKeys");
+                        ForwardRpc(id, controller.UpdateKeepaliveConfig(
+                            GetBool(p, "enabled", true),
+                            GetInt(p, "syncIntervalMinutes", 30),
+                            GetBool(p, "autoLaunchBrowserOnStartup", false),
+                            profileKeys,
+                            GetBool(p, "autoSwitchOnQuota", true)));
+                        break;
+                    }
+
+                    case "keepalive.trigger_refresh":
+                        ForwardRpc(id, controller.TriggerExtensionRefresh());
+                        break;
+
+                    case "keepalive.trigger_import":
+                        ForwardRpc(id, controller.TriggerExtensionImport());
+                        break;
+
+                    case "keepalive.launch_browsers":
+                        SendReply(id, true, controller.LaunchKeepaliveBrowsers(GetBool(p, "openAiStudioPage", false)));
+                        break;
+
                     default:
                         SendReply(id, false, null, "not_found", "未知的控制操作：" + action);
                         break;
@@ -689,17 +753,24 @@ namespace AisCompanion {
                 return;
             }
             try {
-                AccountRecord saved;
-                var existing = controller.GetActiveAccount();
-                if (!addAsNew && existing != null) {
-                    saved = controller.UpdateAccountCredentials(existing.Id, raw);
-                } else {
-                    saved = controller.AddAccount(string.IsNullOrWhiteSpace(displayName) ? null : displayName.Trim(), raw, true);
-                }
+                var outcome = controller.ImportAccounts(raw, addAsNew, displayName);
+                var primary = outcome != null && outcome.ContainsKey("primary") ? outcome["primary"] as AccountRecord : controller.GetActiveAccount();
+                var records = outcome != null && outcome.ContainsKey("records") ? outcome["records"] as List<AccountRecord> : new List<AccountRecord>();
+                bool deviceBound = outcome != null && outcome.ContainsKey("deviceBound") && Convert.ToBoolean(outcome["deviceBound"], CultureInfo.InvariantCulture);
+                int importedCount = outcome != null && outcome.ContainsKey("importedCount") ? Convert.ToInt32(outcome["importedCount"], CultureInfo.InvariantCulture) : 0;
+                int updatedCount = outcome != null && outcome.ContainsKey("updatedCount") ? Convert.ToInt32(outcome["updatedCount"], CultureInfo.InvariantCulture) : 0;
+                int totalSplitCount = outcome != null && outcome.ContainsKey("totalSplitCount") ? Convert.ToInt32(outcome["totalSplitCount"], CultureInfo.InvariantCulture) : (records != null ? records.Count : 1);
+                int skipped403 = outcome != null && outcome.ContainsKey("skipped403") ? Convert.ToInt32(outcome["skipped403"], CultureInfo.InvariantCulture) : 0;
+
                 SendReply(id, true, new Dictionary<string, object> {
-                    { "account", SerializeAccount(saved) },
-                    { "deviceBound", saved.DeviceBound },
-                    { "state", saved.State ?? "saved" }
+                    { "account", primary != null ? SerializeAccount(primary) : null },
+                    { "accounts", SerializeAccounts(records) },
+                    { "importedCount", importedCount },
+                    { "updatedCount", updatedCount },
+                    { "totalSplitCount", totalSplitCount },
+                    { "skipped403", skipped403 },
+                    { "deviceBound", deviceBound },
+                    { "state", primary != null ? (primary.State ?? "saved") : "saved" }
                 });
             } catch (InvalidDataException) {
                 SendReply(id, false, null, "invalid_input", "无法识别会话格式，或缺少所需的 Google 登录 Cookie（如 __Secure-1PSID / SAPISID）。");
@@ -767,7 +838,15 @@ namespace AisCompanion {
                 { "appSettings", SerializeAppSettings(controller.GetAppSettings()) },
                 { "proxy", controller.GetProxyConfigRedacted() },
                 { "offlineSession", controller.GetOfflineAccountStatus() },
-                { "diagnostics", controller.GetDiagnosticReport() }
+                { "diagnostics", controller.GetDiagnosticReport() },
+                { "keepalive", controller.GetKeepaliveStatus() },
+                { "hostCapabilities", new Dictionary<string, object> {
+                    { "kind", "windows-desktop" },
+                    { "supportsTray", true },
+                    { "supportsAutoLaunch", true },
+                    { "supportsAppUpdater", true },
+                    { "supportsOpenDiagnosticsDir", true }
+                } }
             };
         }
 
@@ -782,6 +861,11 @@ namespace AisCompanion {
             return new Dictionary<string, object> {
                 { "id", a.Id ?? "" },
                 { "displayName", a.DisplayName ?? "" },
+                { "email", a.Email ?? "" },
+                { "authUser", a.AuthUser },
+                { "benefitTier", a.BenefitTier ?? "" },
+                { "customNamed", a.CustomNamed },
+                { "sessionAnchor", a.SessionAnchor ?? "" },
                 { "createdAtMs", a.CreatedAtMs },
                 { "lastUsedAtMs", a.LastUsedAtMs },
                 { "lastVerifiedAtMs", a.LastVerifiedAtMs },
@@ -789,7 +873,11 @@ namespace AisCompanion {
                 { "deviceBound", a.DeviceBound },
                 { "lastError", a.LastError ?? "" },
                 { "modelCount", a.ModelCount },
-                { "active", a.Active }
+                { "enabled", a.Enabled },
+                { "active", a.Active },
+                { "ownerBrowserLabel", a.OwnerBrowserLabel ?? "" },
+                { "lastKeepaliveSyncAtMs", a.LastKeepaliveSyncAtMs },
+                { "hasExtensionBinding", !string.IsNullOrEmpty(a.OwnerInstanceId) || !string.IsNullOrEmpty(a.OwnerBrowserLabel) }
             };
         }
 
@@ -804,7 +892,11 @@ namespace AisCompanion {
                 { "queueTimeoutSec", s.QueueTimeoutSec },
                 { "updateChannel", s.UpdateChannel ?? "stable" },
                 { "autoCheckUpdates", s.AutoCheckUpdates },
-                { "updateCheckIntervalHours", s.UpdateCheckIntervalHours }
+                { "updateCheckIntervalHours", s.UpdateCheckIntervalHours },
+                { "keepaliveEnabled", s.KeepaliveEnabled },
+                { "keepaliveIntervalMinutes", s.KeepaliveIntervalMinutes },
+                { "autoLaunchBrowserOnStartup", s.AutoLaunchBrowserOnStartup },
+                { "autoLaunchProfileKeys", s.AutoLaunchProfileKeys ?? new List<string>() }
             };
         }
 
@@ -1052,6 +1144,20 @@ namespace AisCompanion {
                 try { return Convert.ToBoolean(v, CultureInfo.InvariantCulture); } catch (Exception) {}
             }
             return fallback;
+        }
+
+        private static List<string> GetStringList(Dictionary<string, object> p, string key) {
+            var res = new List<string>();
+            if (p != null && p.TryGetValue(key, out object v) && v != null && !(v is string)) {
+                var enumerable = v as System.Collections.IEnumerable;
+                if (enumerable != null) {
+                    foreach (object item in enumerable) {
+                        string s = Convert.ToString(item, CultureInfo.InvariantCulture);
+                        if (!string.IsNullOrWhiteSpace(s)) res.Add(s.Trim());
+                    }
+                }
+            }
+            return res;
         }
     }
 }

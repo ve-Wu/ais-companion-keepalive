@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -51,6 +52,48 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) == 2 && os.Args[1] == "--probe-subaccounts" {
+		rawIn, err := io.ReadAll(io.LimitReader(os.Stdin, int64(base64.StdEncoding.EncodedLen(core.MaxAccountBytes)+8192)))
+		defer clear(rawIn)
+		var req struct {
+			CredentialsBase64 string           `json:"credentials_base64"`
+			ProxyConfig       core.ProxyConfig `json:"proxy_config"`
+		}
+		if err != nil || json.Unmarshal(bytes.TrimPrefix(rawIn, []byte("\xef\xbb\xbf")), &req) != nil {
+			fmt.Println(`{"state":"invalid"}`)
+			return
+		}
+		creds, derr := base64.StdEncoding.DecodeString(req.CredentialsBase64)
+		defer clear(creds)
+		if derr != nil {
+			fmt.Println(`{"state":"invalid"}`)
+			return
+		}
+		state, deviceBound := core.CheckAccountDetail(creds)
+		if state != core.AccountStored && state != core.AccountMockReady {
+			out, _ := json.Marshal(map[string]any{"state": state, "device_bound": deviceBound})
+			fmt.Println(string(out))
+			return
+		}
+		proxyURL, _ := core.ResolveProxyConfig(req.ProxyConfig)
+		ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
+		probed, _ := core.ProbeGoogleSubAccounts(ctx, creds, core.ProbeSubAccountsOptions{
+			ProxyURL:          proxyURL,
+			MaxAccounts:       15,
+			MaxConsecutive401: 2,
+		})
+		cancel()
+		out, _ := json.Marshal(map[string]any{
+			"state":           state,
+			"device_bound":    deviceBound || probed.DeviceBound,
+			"session_anchor":  probed.SessionAnchor,
+			"probe_reachable": probed.ProbeReachable,
+			"skipped_403":     probed.Skipped403,
+			"sub_accounts":    probed.SubAccounts,
+		})
+		fmt.Println(string(out))
+		return
+	}
 
 	var settings struct {
 		PairingKey           string                `json:"pairingKey"`
@@ -64,8 +107,9 @@ func main() {
 		Timezone             string                `json:"timezone"`
 		MaxQueueSize         *int                  `json:"maxQueueSize"`
 		QueueTimeoutMs       *int64                `json:"queueTimeoutMs"`
-		UpdateConfig         localapi.UpdateConfig `json:"updateConfig"`
-		EventsSubscribe      bool                  `json:"eventsSubscribe"`
+		UpdateConfig         localapi.UpdateConfig     `json:"updateConfig"`
+		KeepaliveConfig      *localapi.KeepaliveConfig `json:"keepaliveConfig,omitempty"`
+		EventsSubscribe      bool                      `json:"eventsSubscribe"`
 	}
 	owner := bufio.NewReaderSize(os.Stdin, 64*1024)
 	line, err := owner.ReadSlice('\n')
@@ -174,6 +218,7 @@ func main() {
 		},
 		Scheduler: schedCfg,
 		Update:    settings.UpdateConfig,
+		Keepalive: settings.KeepaliveConfig,
 		OnAccountChange: func(snap localapi.AccountSnapshot) {
 			if !readyEmitted.Load() {
 				return
@@ -242,7 +287,7 @@ func main() {
 				_ = json.Unmarshal(raw, &req)
 				var slots chan struct{}
 				switch req.Method {
-				case "account.verify", "config.test_proxy", "service.health_check", "update.check":
+				case "account.verify", "account.probe_subaccounts", "config.test_proxy", "service.health_check", "update.check", "extension.trigger_refresh", "extension.trigger_import":
 					slots = probeSlots
 				case "account.set_active", "account.clear_active", "account.refresh", "config.update_proxy", "config.reset_proxy":
 					slots = mutationSlot

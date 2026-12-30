@@ -88,6 +88,7 @@ func (s *Service) HandleControl(raw []byte) ControlResponse {
 			"proxy":            s.ProxySnapshot(),
 			"recovery":         s.RecoverySnapshot(),
 			"update":           s.UpdateStatus(),
+			"extension":        s.ExtensionStatus(),
 			"latest_event_seq": s.eventSeq.Load(),
 			"dropped_events":   s.droppedEvents.Load(),
 		})
@@ -292,6 +293,7 @@ func (s *Service) HandleControl(raw []byte) ControlResponse {
 		var p struct {
 			AccountID         string `json:"account_id"`
 			DisplayName       string `json:"display_name"`
+			AuthUser          int    `json:"auth_user"`
 			CredentialsBase64 string `json:"credentials_base64"`
 			ForceCancel       bool   `json:"force_cancel"`
 		}
@@ -303,7 +305,10 @@ func (s *Service) HandleControl(raw []byte) ControlResponse {
 			return ctrlError(req.ID, "invalid_input", "Invalid base64 credentials.")
 		}
 		defer clear(creds)
-		snap, serr := s.SetActiveAccount(p.AccountID, p.DisplayName, creds, p.ForceCancel)
+		if s.extBridge != nil {
+			s.extBridge.ClearQuotaExhausted(p.AccountID)
+		}
+		snap, serr := s.SetActiveAccountWithSlot(p.AccountID, p.DisplayName, p.AuthUser, creds, p.ForceCancel)
 		if errors.Is(serr, ErrAccountBusy) {
 			return ctrlError(req.ID, "busy", "Active account has running or queued requests.")
 		}
@@ -312,6 +317,7 @@ func (s *Service) HandleControl(raw []byte) ControlResponse {
 	case "account.verify":
 		var p struct {
 			AccountID         string `json:"account_id"`
+			AuthUser          int    `json:"auth_user"`
 			CredentialsBase64 string `json:"credentials_base64"`
 		}
 		if err := json.Unmarshal(req.Params, &p); err != nil {
@@ -322,7 +328,77 @@ func (s *Service) HandleControl(raw []byte) ControlResponse {
 			return ctrlError(req.ID, "invalid_input", "Invalid base64 credentials.")
 		}
 		defer clear(creds)
-		return ctrlOK(req.ID, s.VerifyAccount(s.lifetime, p.AccountID, creds))
+		return ctrlOK(req.ID, s.VerifyAccountWithSlot(s.lifetime, p.AccountID, p.AuthUser, creds))
+
+	case "account.probe_subaccounts":
+		var p struct {
+			CredentialsBase64 string `json:"credentials_base64"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return ctrlError(req.ID, "invalid_input", "Invalid probe_subaccounts parameters.")
+		}
+		creds, err := base64.StdEncoding.DecodeString(p.CredentialsBase64)
+		if err != nil {
+			return ctrlError(req.ID, "invalid_input", "Invalid base64 credentials.")
+		}
+		defer clear(creds)
+		state, deviceBound := core.CheckAccountDetail(creds)
+		if state != core.AccountStored && state != core.AccountMockReady {
+			return ctrlOK(req.ID, map[string]any{
+				"state":        state,
+				"device_bound": deviceBound,
+			})
+		}
+		probeOpts := core.ProbeSubAccountsOptions{MaxAccounts: 15, MaxConsecutive401: 2}
+		if s.extBridge != nil {
+			probeOpts = s.extBridge.currentProbeOptions()
+		}
+		probeCtx, cancel := context.WithTimeout(s.lifetime, 18*time.Second)
+		defer cancel()
+		probed, _ := core.ProbeGoogleSubAccounts(probeCtx, creds, probeOpts)
+		return ctrlOK(req.ID, map[string]any{
+			"state":           state,
+			"device_bound":    deviceBound || probed.DeviceBound,
+			"session_anchor":  probed.SessionAnchor,
+			"probe_reachable": probed.ProbeReachable,
+			"skipped_403":     probed.Skipped403,
+			"sub_accounts":    probed.SubAccounts,
+		})
+
+	case "account.quota_failover_supply":
+		var p struct {
+			RequestID         string `json:"request_id"`
+			OK                bool   `json:"ok"`
+			AccountID         string `json:"account_id"`
+			DisplayName       string `json:"display_name"`
+			AuthUser          int    `json:"auth_user"`
+			CredentialsBase64 string `json:"credentials_base64"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return ctrlError(req.ID, "invalid_input", "Invalid quota_failover_supply JSON.")
+		}
+		var creds []byte
+		if p.OK && p.CredentialsBase64 != "" {
+			decoded, err := base64.StdEncoding.DecodeString(p.CredentialsBase64)
+			if err != nil {
+				return ctrlError(req.ID, "invalid_input", "Invalid base64 credentials.")
+			}
+			creds = decoded
+		}
+		delivered := false
+		if s.extBridge != nil {
+			delivered = s.extBridge.SupplyQuotaFailover(QuotaFailoverSupply{
+				RequestID:   p.RequestID,
+				OK:          p.OK,
+				AccountID:   p.AccountID,
+				DisplayName: p.DisplayName,
+				AuthUser:    p.AuthUser,
+				Credentials: creds,
+			})
+		} else {
+			clear(creds)
+		}
+		return ctrlOK(req.ID, map[string]any{"delivered": delivered})
 
 	case "account.refresh":
 		if acct := s.AccountInfo(); acct.State == core.AccountOnlineReady && s.scheduler != nil && s.scheduler.BusyForAccount(acct.AccountID) {
@@ -423,6 +499,72 @@ func (s *Service) HandleControl(raw []byte) ControlResponse {
 	case "diagnostics.export":
 		return ctrlOK(req.ID, s.ExportRedactedDiagnostics())
 
+	case "extension.status":
+		return ctrlOK(req.ID, s.ExtensionStatus())
+
+	case "extension.update_config":
+		var p struct {
+			Enabled             bool  `json:"enabled"`
+			SyncIntervalMinutes int   `json:"sync_interval_minutes"`
+			AutoSwitchOnQuota   *bool `json:"auto_switch_on_quota,omitempty"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return ctrlError(req.ID, "invalid_input", "Invalid keepalive config JSON.")
+		}
+		if s.extBridge == nil {
+			return ctrlError(req.ID, "runtime_error", "Extension bridge unavailable.")
+		}
+		return ctrlOK(req.ID, s.extBridge.UpdateConfig(KeepaliveConfig{
+			Enabled:             p.Enabled,
+			SyncIntervalMinutes: p.SyncIntervalMinutes,
+			AutoSwitchOnQuota:   p.AutoSwitchOnQuota,
+		}))
+
+	case "extension.sync_anchors":
+		var p struct {
+			Accounts []KeepaliveAccountAnchor `json:"accounts"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return ctrlError(req.ID, "invalid_input", "Invalid account anchor list JSON.")
+		}
+		if s.extBridge != nil {
+			s.extBridge.SyncAccountAnchors(p.Accounts)
+		}
+		return ctrlOK(req.ID, map[string]any{"synced": len(p.Accounts)})
+
+	case "extension.trigger_refresh":
+		var p struct {
+			AccountID   string `json:"account_id"`
+			SilentFetch bool   `json:"silent_fetch"`
+		}
+		p.SilentFetch = true
+		if len(req.Params) > 0 {
+			_ = json.Unmarshal(req.Params, &p)
+		}
+		if s.extBridge == nil || !s.extBridge.IsConnected() {
+			return ctrlError(req.ID, "extension_offline", "未检测到在线的浏览器保活扩展，请先打开已安装扩展的 Firefox 或 Chrome/Edge。")
+		}
+		ctx, cancel := context.WithTimeout(s.lifetime, 22*time.Second)
+		defer cancel()
+		out, _ := s.extBridge.RequestRefresh(ctx, p.AccountID, p.SilentFetch, "desktop_manual_refresh")
+		return ctrlOK(req.ID, map[string]any{
+			"ok":            out.ok,
+			"updated_count": out.updatedCount,
+			"changed":       out.changed,
+			"needs_login":   out.needsLogin,
+			"error":         out.errMessage,
+			"status":        s.ExtensionStatus(),
+		})
+
+	case "extension.trigger_import":
+		if s.extBridge == nil || !s.extBridge.IsConnected() {
+			return ctrlError(req.ID, "extension_offline", "未检测到在线的浏览器保活扩展，请先打开已安装扩展的 Firefox 或 Chrome/Edge。")
+		}
+		ctx, cancel := context.WithTimeout(s.lifetime, 28*time.Second)
+		defer cancel()
+		res, _ := s.extBridge.TriggerImportAll(ctx)
+		return ctrlOK(req.ID, res)
+
 	default:
 		return ctrlError(req.ID, "not_found", "Unknown control method.")
 	}
@@ -441,6 +583,14 @@ func ctrlError(id, code, message string) ControlResponse {
 		Error:       message,
 		Explanation: &exp,
 	}
+}
+
+// ExtensionStatus returns the current snapshot of connected browser keepalive extensions.
+func (s *Service) ExtensionStatus() ExtensionBridgeStatus {
+	if s.extBridge == nil {
+		return ExtensionBridgeStatus{Instances: []ExtensionInstanceSnapshot{}}
+	}
+	return s.extBridge.Status()
 }
 
 // ValidateProxyControl validates the same configuration for stopped and running hosts.

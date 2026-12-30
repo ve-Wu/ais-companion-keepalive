@@ -182,6 +182,9 @@ namespace AisCompanion {
         public AccountRecord AddAccount(string displayName, byte[] credentials, bool setActive) {
             return host.ControllerAddAccount(displayName, credentials, setActive);
         }
+        public Dictionary<string, object> ImportAccounts(byte[] credentials, bool addAsNew, string customNamePrefix) {
+            return host.ControllerImportAccounts(credentials, addAsNew, customNamePrefix);
+        }
         public AccountRecord UpdateAccountCredentials(string accountId, byte[] credentials) {
             return host.ControllerUpdateAccountCredentials(accountId, credentials);
         }
@@ -193,6 +196,12 @@ namespace AisCompanion {
         }
         public bool DeleteAccount(string accountId, bool forceCancel) {
             return host.ControllerDeleteAccount(accountId, forceCancel);
+        }
+        public Dictionary<string, object> SetAccountEnabled(string accountId, bool enabled, bool forceCancel) {
+            return host.ControllerSetAccountEnabled(accountId, enabled, forceCancel);
+        }
+        public Dictionary<string, object> BatchSetAccountsEnabled(bool enabled, bool forceCancel) {
+            return host.ControllerBatchSetAccountsEnabled(enabled, forceCancel);
         }
         public ControlRpcReply ClearAllAccounts() {
             return host.ControllerClearAllAccounts();
@@ -296,6 +305,26 @@ namespace AisCompanion {
         }
         public ControlRpcReply ApplyDownloadedUpdate(string packageDirectory, string trustedSignerSha256, bool forceDuringGeneration) {
             return host.ControllerApplyDownloadedUpdate(packageDirectory, trustedSignerSha256, forceDuringGeneration);
+        }
+
+        // Browser Extension Keepalive & Smart Firefox Auto-Launch APIs (Windows x64 Desktop Only)
+        public Dictionary<string, object> GetKeepaliveStatus() {
+            return host.ControllerGetKeepaliveStatus();
+        }
+        public ControlRpcReply UpdateKeepaliveConfig(bool enabled, int intervalMinutes, bool autoLaunchOnStartup, List<string> profileKeys, bool autoSwitchOnQuota = true) {
+            return host.ControllerUpdateKeepaliveConfig(enabled, intervalMinutes, autoLaunchOnStartup, profileKeys, autoSwitchOnQuota);
+        }
+        public ControlRpcReply TriggerExtensionRefresh() {
+            return host.ControllerTriggerExtensionRefresh();
+        }
+        public ControlRpcReply TriggerExtensionImport() {
+            return host.ControllerTriggerExtensionImport();
+        }
+        public Dictionary<string, object> LaunchKeepaliveBrowsers(bool openAiStudioPage) {
+            return host.ControllerLaunchKeepaliveBrowsers(openAiStudioPage);
+        }
+        public Dictionary<string, object> OpenExtensionGuide(string browser) {
+            return host.ControllerOpenExtensionGuide(browser);
         }
 
         public void Dispose() {

@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AIS 本地伴侣 v1.2.1</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --m3-bg: #f8fafd;
+      --m3-surface: #ffffff;
+      --m3-surface-subtle: #f0f4f9;
+      --m3-primary: #0b57d0;
+      --m3-primary-hover: #0842a0;
+      --m3-accent: #1a73e8;
+      --m3-tonal: #d3e3fd;
+      --m3-tonal-hover: #c2d9ff;
+      --m3-on-tonal: #041e49;
+      --m3-ink: #1f1f1f;
+      --m3-ink-muted: #5f6368;
+      --m3-outline: #dde3ea;
+      --m3-ok-bg: #e6f4ea;
+      --m3-ok-fg: #137333;
+      --m3-ok-dot: #1e8e3e;
+      --m3-warn-bg: #fef7e0;
+      --m3-warn-fg: #8f4e00;
+      --m3-warn-dot: #e37400;
+      --m3-err-bg: #fce8e6;
+      --m3-err-fg: #b3261e;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --m3-bg: #131314;
+        --m3-surface: #1e1f20;
+        --m3-surface-subtle: #282a2c;
+        --m3-primary: #a8c7fa;
+        --m3-primary-hover: #c2d9ff;
+        --m3-accent: #8ab4f8;
+        --m3-tonal: #004a77;
+        --m3-tonal-hover: #085a91;
+        --m3-on-tonal: #d3e3fd;
+        --m3-ink: #e3e3e3;
+        --m3-ink-muted: #9aa0a6;
+        --m3-outline: #333537;
+        --m3-ok-bg: #143322;
+        --m3-ok-fg: #81c995;
+        --m3-ok-dot: #81c995;
+        --m3-warn-bg: #35280c;
+        --m3-warn-fg: #fdd663;
+        --m3-warn-dot: #fdd663;
+        --m3-err-bg: #411b19;
+        --m3-err-fg: #f2b8b5;
+      }
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      width: 344px;
+      background: var(--m3-bg);
+      color: var(--m3-ink);
+      font-family: 'Google Sans Text', 'Segoe UI Variable Text', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif;
+      font-size: 13px;
+      line-height: 1.5;
+      padding: 14px;
+      user-select: none;
+    }
+
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .brand-icon { width: 32px; height: 32px; flex-shrink: 0; }
+    .brand-title { font-size: 14.5px; font-weight: 600; line-height: 1.25; }
+    .brand-sub { font-size: 11.5px; color: var(--m3-ink-muted); }
+
+    .ver-pill {
+      background: var(--m3-tonal);
+      color: var(--m3-on-tonal);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 9px;
+      border-radius: 9999px;
+      flex-shrink: 0;
+    }
+
+    .card {
+      background: var(--m3-surface);
+      border: 1px solid var(--m3-outline);
+      border-radius: 16px;
+      padding: 11px 13px;
+      margin-bottom: 10px;
+    }
+
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 3px 0;
+    }
+
+    .row + .row {
+      border-top: 1px solid var(--m3-surface-subtle);
+      margin-top: 4px;
+      padding-top: 7px;
+    }
+
+    .label { color: var(--m3-ink-muted); font-size: 12px; }
+    .meta-value { font-size: 12px; font-weight: 500; text-align: right; }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 2px 9px;
+      border-radius: 9999px;
+    }
+
+    .badge-dot { width: 7px; height: 7px; border-radius: 50%; }
+    .badge.ok { background: var(--m3-ok-bg); color: var(--m3-ok-fg); }
+    .badge.ok .badge-dot { background: var(--m3-ok-dot); }
+    .badge.warn { background: var(--m3-warn-bg); color: var(--m3-warn-fg); }
+    .badge.warn .badge-dot { background: var(--m3-warn-dot); }
+
+    .summary-box {
+      margin-top: 8px;
+      padding: 7px 10px;
+      border-radius: 10px;
+      background: var(--m3-surface-subtle);
+      color: var(--m3-ink-muted);
+      font-size: 11.5px;
+      line-height: 1.45;
+      word-break: break-word;
+    }
+
+    .feedback {
+      display: none;
+      border-radius: 12px;
+      padding: 8px 11px;
+      font-size: 12px;
+      margin-bottom: 10px;
+      word-break: break-word;
+    }
+    .feedback.visible { display: block; }
+    .feedback.info { background: var(--m3-tonal); color: var(--m3-on-tonal); }
+    .feedback.ok { background: var(--m3-ok-bg); color: var(--m3-ok-fg); }
+    .feedback.err { background: var(--m3-err-bg); color: var(--m3-err-fg); }
+
+    .actions-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    button {
+      appearance: none;
+      border: none;
+      border-radius: 9999px;
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 9px 12px;
+      cursor: pointer;
+      transition: background-color 140ms ease, opacity 140ms ease;
+    }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary { background: var(--m3-primary); color: #ffffff; }
+    @media (prefers-color-scheme: dark) { .btn-primary { color: #062e6f; } }
+    .btn-primary:hover:not(:disabled) { background: var(--m3-primary-hover); }
+    .btn-tonal { background: var(--m3-tonal); color: var(--m3-on-tonal); }
+    .btn-tonal:hover:not(:disabled) { background: var(--m3-tonal-hover); }
+
+    details.port-box {
+      background: var(--m3-surface);
+      border: 1px solid var(--m3-outline);
+      border-radius: 14px;
+      padding: 8px 12px;
+    }
+    details.port-box summary {
+      font-size: 11.5px;
+      color: var(--m3-ink-muted);
+      cursor: pointer;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    details.port-box summary::-webkit-details-marker { display: none; }
+    .port-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .port-prefix {
+      font-family: Consolas, monospace;
+      font-size: 11.5px;
+      color: var(--m3-ink-muted);
+    }
+    .port-input {
+      width: 86px;
+      border: 1px solid var(--m3-outline);
+      border-radius: 9999px;
+      background: var(--m3-surface-subtle);
+      color: var(--m3-ink);
+      font-family: Consolas, monospace;
+      font-size: 12px;
+      padding: 5px 10px;
+      outline: none;
+    }
+    .port-input:focus { border-color: var(--m3-accent); }
+    .btn-mini { padding: 5px 13px; font-size: 12px; margin-left: auto; }
+  </style>
+</head>
+<body>
+  <header class="header">
+    <div class="brand">
+      <svg class="brand-icon" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <defs>
+          <linearGradient id="hdr-bg" x1="12" y1="10" x2="116" y2="118" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#1a73e8" />
+            <stop offset="100%" stop-color="#0b57d0" />
+          </linearGradient>
+        </defs>
+        <rect x="8" y="8" width="112" height="112" rx="30" fill="url(#hdr-bg)" />
+        <path d="M64 26A38 38 0 1 1 29.8 47.4" stroke="#d3e3fd" stroke-width="7" stroke-linecap="round" />
+        <path d="M25.5 35.5L29.6 48.6L42.5 44.2" stroke="#d3e3fd" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" />
+        <path d="M64 39C66.4 51.8 76.2 61.6 89 64C76.2 66.4 66.4 76.2 64 89C61.6 76.2 51.8 66.4 39 64C51.8 61.6 61.6 51.8 64 39Z" fill="#f8fafd" />
+      </svg>
+      <div>
+        <div class="brand-title">AIS 本地伴侣</div>
+        <div class="brand-sub" id="browserLabel">浏览器会话保活</div>
+      </div>
+    </div>
+    <span class="ver-pill" id="versionPill">v1.2.1</span>
+  </header>
+
+  <section class="card" aria-label="连接状态">
+    <div class="row">
+      <span class="label">桌面端连接</span>
+      <span class="badge warn" id="serviceBadge">
+        <span class="badge-dot"></span>
+        <span id="serviceText">检测中...</span>
+      </span>
+    </div>
+    <div class="row">
+      <span class="label">AI Studio 会话</span>
+      <span class="badge warn" id="authBadge">
+        <span class="badge-dot"></span>
+        <span id="authText">检测中...</span>
+      </span>
+    </div>
+    <div class="row">
+      <span class="label">续期策略</span>
+      <span class="meta-value" id="scheduleText">每 30 分钟</span>
+    </div>
+    <div class="row">
+      <span class="label">上次同步</span>
+      <span class="meta-value" id="lastSyncTime">尚未同步</span>
+    </div>
+    <div class="summary-box" id="syncSummary">日常操作可在 AIS 本地伴侣桌面端「账号」页直接完成。</div>
+  </section>
+
+  <div class="feedback" id="feedbackBanner" role="status"></div>
+
+  <section class="actions-grid" aria-label="快捷操作">
+    <button type="button" class="btn-primary" id="btnImportStores">导入浏览器账号</button>
+    <button type="button" class="btn-tonal" id="btnRenewSync">静默续期并同步</button>
+  </section>
+
+  <details class="port-box">
+    <summary>
+      <span>本地伴侣端口</span>
+      <span id="portSummaryText">127.0.0.1:41891</span>
+    </summary>
+    <div class="port-row">
+      <span class="port-prefix">127.0.0.1:</span>
+      <input
+        type="number"
+        min="1024"
+        max="65535"
+        class="port-input"
+        id="portInput"
+        value="41891"
+      />
+      <button type="button" class="btn-tonal btn-mini" id="btnSavePort">应用</button>
+    </div>
+  </details>
+
+  <script src="popup.js" defer></script>
+</body>
+</html>

@@ -42,6 +42,11 @@ export interface AccountSnapshot {
 export interface AccountRecord {
   id: string;
   displayName: string;
+  email?: string;
+  authUser?: number;
+  benefitTier?: string;
+  customNamed?: boolean;
+  sessionAnchor?: string;
   createdAtMs: number;
   lastUsedAtMs: number;
   lastVerifiedAtMs: number;
@@ -50,6 +55,10 @@ export interface AccountRecord {
   lastError: string;
   modelCount: number;
   active: boolean;
+  enabled?: boolean;
+  ownerBrowserLabel?: string;
+  lastKeepaliveSyncAtMs?: number;
+  hasExtensionBinding?: boolean;
 }
 
 export interface ModelCapabilities {
@@ -206,6 +215,47 @@ export interface AppSettings {
   updateChannel: string;
   autoCheckUpdates: boolean;
   updateCheckIntervalHours: number;
+  keepaliveEnabled?: boolean;
+  keepaliveIntervalMinutes?: number;
+  autoLaunchBrowserOnStartup?: boolean;
+  autoLaunchProfileKeys?: string[];
+}
+
+export interface ExtensionInstanceInfo {
+  instance_id: string;
+  browser_hint: string;
+  browser_label: string;
+  extension_version: string;
+  connected: boolean;
+  last_seen_ms: number;
+  last_sync_ms?: number;
+}
+
+export interface LocalBrowserProfileInfo {
+  profileKey: string;
+  browser: 'firefox' | 'edge' | 'chrome' | string;
+  browserName: string;
+  profileDir: string;
+  profileName: string;
+  displayName: string;
+  extensionInstalled: boolean;
+  autoLaunch: boolean;
+}
+
+export interface DesktopKeepaliveSnapshot {
+  enabled: boolean;
+  syncIntervalMinutes: number;
+  autoLaunchBrowserOnStartup: boolean;
+  autoLaunchProfileKeys: string[];
+  autoSwitchOnQuota?: boolean;
+  quotaExhaustedIds?: string[];
+  connected: boolean;
+  connectedCount: number;
+  instances: ExtensionInstanceInfo[];
+  lastSyncMs: number;
+  lastSyncSummary: string;
+  profiles: LocalBrowserProfileInfo[];
+  extensionsRoot?: string;
 }
 
 export interface OfflineSessionStatus {
@@ -329,6 +379,7 @@ export interface BootstrapPayload {
   proxy: RedactedProxyConfig;
   offlineSession: OfflineSessionStatus;
   diagnostics: DiagnosticReport;
+  keepalive?: DesktopKeepaliveSnapshot | null;
   hostCapabilities?: HostCapabilities | null;
 }
 

@@ -96,6 +96,42 @@ func companionWriteMemoryStorage(path string, state StorageState) bool {
 	return true
 }
 
+// CompanionUpdateAccountCookies hot-updates the in-memory StorageState, Account.StorageState,
+// and the active NativeWorker Go HTTP CookieJar without tearing down the SpiderMonkey VM
+// or losing multi-turn thought signatures and conversation turn history.
+func CompanionUpdateAccountCookies(pool *AccountPool, accountID, storagePath string, worker *NativeWorker, next StorageState) bool {
+	if err := next.Validate(); err != nil {
+		return false
+	}
+	if storagePath != "" {
+		if !companionWriteMemoryStorage(storagePath, next) {
+			CompanionRegisterMemoryStorage(storagePath, next)
+		}
+	}
+	if pool != nil && accountID != "" {
+		pool.mu.Lock()
+		acct := pool.byID[strings.TrimSpace(accountID)]
+		pool.mu.Unlock()
+		if acct != nil {
+			acct.runtimeMu.Lock()
+			acct.StorageState = cloneStorageState(next)
+			acct.runtimeMu.Unlock()
+		}
+	}
+	if worker != nil {
+		if goRT, ok := worker.current().(*goWAARuntime); ok && goRT != nil && goRT.session != nil {
+			goRT.session.mu.Lock()
+			merged := cloneStorageState(next)
+			if len(merged.Origins) == 0 && len(goRT.session.state.Origins) > 0 {
+				merged.Origins = cloneStorageState(goRT.session.state).Origins
+			}
+			goRT.session.state = merged
+			goRT.session.mu.Unlock()
+		}
+	}
+	return true
+}
+
 // CompanionPrepareOnlineRequest applies upstream turn normalization, resolves
 // local JSON Schema $defs/$ref for structured output, and enables multi-turn
 // thought-signature / turn-token restoration for online chat requests.

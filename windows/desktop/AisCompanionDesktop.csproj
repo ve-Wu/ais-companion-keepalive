@@ -26,6 +26,7 @@
 
   <ItemGroup>
     <Compile Include="..\AppConfig.cs" Link="Core\AppConfig.cs" />
+    <Compile Include="..\BrowserKeepAliveHost.cs" Link="Core\BrowserKeepAliveHost.cs" />
     <Compile Include="..\Companion.cs" Link="Core\Companion.cs" />
     <Compile Include="..\ManagedAccount.cs" Link="Core\ManagedAccount.cs" />
     <Compile Include="..\CompanionController.cs" Link="Core\CompanionController.cs" />

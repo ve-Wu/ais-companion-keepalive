@@ -42,6 +42,7 @@ type Options struct {
 	HistoryLimit         int
 	RecoveryDebounce     time.Duration
 	Update               UpdateConfig
+	Keepalive            *KeepaliveConfig
 	OnAccountChange      func(AccountSnapshot)
 	OnEvent              func(ControlEvent) // Called in sequence order, so callbacks should return promptly.
 }
@@ -67,6 +68,7 @@ type Service struct {
 	models          *modelRegistry
 	recovery        *recoveryCoordinator
 	updater         *updateManager
+	extBridge       *extensionBridge
 	stateMu         sync.RWMutex
 	lifecycleState  ServiceState
 	lifecycleReason string
@@ -77,9 +79,11 @@ type Service struct {
 	diag            Diagnostic
 	session         fixtureSession
 	account         managedAccount
-	configMu        sync.RWMutex
-	runtimeCfg      core.RuntimeConfig
-	onEvent         func(ControlEvent)
+	configMu               sync.RWMutex
+	runtimeCfg             core.RuntimeConfig
+	onEvent                func(ControlEvent)
+	ProbeEndpointsOverride *core.ProbeSubAccountsOptions
+	QuotaFailoverHook      func(ctx context.Context, targetAccountID string) (QuotaFailoverSupply, bool)
 }
 
 func Start(address, token string) (*Service, error) {
@@ -173,6 +177,10 @@ func startWithOptions(address, token string, factory func() (core.Generator, err
 	}
 	s.recovery = newRecoveryCoordinator(s, opts.RecoveryDebounce)
 	s.updater = newUpdateManager(s, opts.Update)
+	s.extBridge = newExtensionBridge(s)
+	if opts.Keepalive != nil {
+		s.extBridge.UpdateConfig(*opts.Keepalive)
+	}
 	s.scheduler = newRequestScheduler(schedCfg, func(QueueSnapshot) {
 		s.emitEvent(ControlEvent{
 			Type:        EventQueueStateChanged,
@@ -611,6 +619,10 @@ func (s *Service) stopAndDrain() {
 func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if strings.HasPrefix(r.URL.Path, "/companion/extension/") {
+		s.serveExtensionHTTP(w, r)
+		return
+	}
 	if r.Host != s.currentAddr() {
 		writeError(w, http.StatusForbidden, "host_forbidden", "Use the companion endpoint shown in the app.")
 		return
@@ -948,10 +960,20 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 		}
 	} else if input.Model != core.Model {
 		if !s.bindAccountForExecution(expectedBound, accountID) {
-			code = "account_session_ended"
-			statusLabel = "cancelled"
-			writeError(w, http.StatusForbidden, code, "伴侣活动账户在排队期间已切换或失效，本次请求未执行。")
-			return
+			rebound := false
+			if s.wasFailoverReplaced(accountID) {
+				if curBound, curID, _, ok := s.inspectAccountModel(input.Model); ok && curBound != nil && s.bindAccountForExecution(curBound, curID) {
+					expectedBound = curBound
+					accountID = curID
+					rebound = true
+				}
+			}
+			if !rebound {
+				code = "account_session_ended"
+				statusLabel = "cancelled"
+				writeError(w, http.StatusForbidden, code, "伴侣活动账户在排队期间已切换或失效，本次请求未执行。")
+				return
+			}
 		}
 		bound = expectedBound
 		boundAdded = true
@@ -961,7 +983,8 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 			requestPath = core.OnlineEngineName
 		}
 		generate = func(ctx context.Context, msgs []core.Message, emit func(core.StreamChunk) error) (core.GenerateResult, error) {
-			return bound.runtime.Generate(ctx, input.Model, msgs, opts, emit)
+			curBound := bound
+			return curBound.runtime.Generate(ctx, input.Model, msgs, opts, emit)
 		}
 	}
 
@@ -981,12 +1004,17 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 	}
 	defer cancel()
 
+	var stopOnSessionEnd func() bool
 	if session != nil {
 		if session.Err() != nil {
 			cancel()
 		}
-		stopOnSessionEnd := context.AfterFunc(session, cancel)
-		defer stopOnSessionEnd()
+		stopOnSessionEnd = context.AfterFunc(session, cancel)
+		defer func() {
+			if stopOnSessionEnd != nil {
+				stopOnSessionEnd()
+			}
+		}()
 	}
 
 	id := fmt.Sprintf("chatcmpl-%x", time.Now().UnixNano())
@@ -1005,7 +1033,7 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 	}
 	s.diagMu.Unlock()
 
-	res, err := generate(ctx, messages, func(chunk core.StreamChunk) error {
+	emitChunk := func(chunk core.StreamChunk) error {
 		if idleTimer != nil {
 			idleTimer.Reset(onlineIdleTimeout)
 		}
@@ -1029,7 +1057,75 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 		writeErr := sw.emitChunk(chunk)
 		writeFailed = writeErr != nil
 		return writeErr
-	})
+	}
+
+	res, err := generate(ctx, messages, emitChunk)
+	if err != nil && bound != nil && isOnline && firstByteMs < 0 && !sw.started && errors.Is(err, core.ErrAccountExpired) {
+		if idleTimer != nil {
+			idleTimer.Reset(onlineIdleTimeout)
+		}
+		if s.tryRecoverExpiredSession(ctx, bound) {
+			if idleTimer != nil {
+				idleTimer.Reset(onlineIdleTimeout)
+			}
+			res, err = generate(ctx, messages, emitChunk)
+			if err == nil {
+				res.Retry = &core.RetryTelemetry{
+					RawErrorCategory: "auth_401_extension",
+					Retried:          true,
+					Attempts:         2,
+					RecoveryOutcome:  string(core.RetryOutcomeRecovered),
+				}
+			}
+		}
+	}
+	if err != nil && bound != nil && firstByteMs < 0 && !sw.started && errors.Is(err, core.ErrQuota) && s.canAttemptQuotaFailover() {
+		triedInRequest := map[string]bool{accountID: true}
+		quotaAttempts := 1
+		for err != nil && errors.Is(err, core.ErrQuota) && firstByteMs < 0 && !sw.started && ctx.Err() == nil {
+			if stopOnSessionEnd != nil {
+				stopOnSessionEnd()
+				stopOnSessionEnd = nil
+			}
+			if bound != nil && boundAdded {
+				bound.requests.Done()
+				boundAdded = false
+			}
+			if idleTimer != nil {
+				idleTimer.Reset(onlineIdleTimeout)
+			}
+			nextBound, nextAccountID, switched := s.tryFailoverOnQuota(ctx, reqID, accountID, input.Model, triedInRequest)
+			if !switched || nextBound == nil {
+				break
+			}
+			bound = nextBound
+			boundAdded = true
+			accountID = nextAccountID
+			session = bound.ctx
+			isOnline = bound.runtime.Online()
+			if isOnline {
+				requestPath = core.OnlineEngineName
+			}
+			if session.Err() != nil {
+				cancel()
+				break
+			}
+			stopOnSessionEnd = context.AfterFunc(session, cancel)
+			if idleTimer != nil {
+				idleTimer.Reset(onlineIdleTimeout)
+			}
+			quotaAttempts++
+			res, err = generate(ctx, messages, emitChunk)
+			if err == nil {
+				res.Retry = &core.RetryTelemetry{
+					RawErrorCategory: "quota_429_failover",
+					Retried:          true,
+					Attempts:         quotaAttempts,
+					RecoveryOutcome:  string(core.RetryOutcomeRecovered),
+				}
+			}
+		}
+	}
 	messages = nil
 
 	usage = res.Usage

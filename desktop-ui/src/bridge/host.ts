@@ -3,6 +3,7 @@ import type {
   AppSettings,
   BootstrapPayload,
   ControlEventMessage,
+  DesktopKeepaliveSnapshot,
   DiagnosticReport,
   EngineStatusSnapshot,
   ErrorExplanation,
@@ -835,14 +836,64 @@ class WebViewHostBridge {
   listAccounts(): Promise<RpcResult<{ accounts: AccountRecord[]; indexUnreadable: boolean }>> {
     return this.call('accounts.list');
   }
-  importAccountFile(addAsNew: boolean, displayName = ''): Promise<RpcResult<{ cancelled?: boolean; account?: AccountRecord; deviceBound?: boolean; state?: string }>> {
+  importAccountFile(
+    addAsNew: boolean,
+    displayName = ''
+  ): Promise<
+    RpcResult<{
+      cancelled?: boolean;
+      account?: AccountRecord;
+      accounts?: AccountRecord[];
+      importedCount?: number;
+      updatedCount?: number;
+      totalSplitCount?: number;
+      skipped403?: number;
+      deviceBound?: boolean;
+      state?: string;
+    }>
+  > {
     return this.call('accounts.import_file', { addAsNew, displayName });
   }
-  importAccountText(text: string, addAsNew: boolean, displayName = ''): Promise<RpcResult<{ account?: AccountRecord; deviceBound?: boolean; state?: string }>> {
+  importAccountText(
+    text: string,
+    addAsNew: boolean,
+    displayName = ''
+  ): Promise<
+    RpcResult<{
+      account?: AccountRecord;
+      accounts?: AccountRecord[];
+      importedCount?: number;
+      updatedCount?: number;
+      totalSplitCount?: number;
+      skipped403?: number;
+      deviceBound?: boolean;
+      state?: string;
+    }>
+  > {
     return this.call('accounts.import_text', { text, addAsNew, displayName });
   }
   switchAccount(accountId: string, forceCancel = false): Promise<RpcResult<unknown>> {
     return this.call('accounts.switch', { accountId, forceCancel });
+  }
+  setAccountEnabled(
+    accountId: string,
+    enabled: boolean,
+    forceCancel = true
+  ): Promise<
+    RpcResult<{
+      account?: AccountRecord;
+      activeAccountId?: string;
+      switchedToNext?: boolean;
+      allDisabled?: boolean;
+    }>
+  > {
+    return this.call('accounts.set_enabled', { accountId, enabled, forceCancel });
+  }
+  batchSetAccountsEnabled(
+    enabled: boolean,
+    forceCancel = true
+  ): Promise<RpcResult<{ enabled?: boolean; activeAccountId?: string; count?: number }>> {
+    return this.call('accounts.batch_set_enabled', { enabled, forceCancel });
   }
   renameAccount(accountId: string, displayName: string): Promise<RpcResult<AccountRecord>> {
     return this.call('accounts.rename', { accountId, displayName });
@@ -947,6 +998,40 @@ class WebViewHostBridge {
   cancelUpdateDownload(): Promise<RpcResult<UpdateStatusSnapshot>> {
     return this.call('update.cancel');
   }
+
+  // Browser Extension Keepalive (Windows x64 Desktop Only)
+  getKeepaliveStatus(): Promise<RpcResult<DesktopKeepaliveSnapshot>> {
+    return this.call('keepalive.status');
+  }
+  updateKeepaliveConfig(params: {
+    enabled: boolean;
+    syncIntervalMinutes: number;
+    autoLaunchBrowserOnStartup: boolean;
+    autoLaunchProfileKeys: string[];
+    autoSwitchOnQuota: boolean;
+  }): Promise<RpcResult<DesktopKeepaliveSnapshot>> {
+    return this.call('keepalive.update_config', params as Record<string, unknown>);
+  }
+  triggerExtensionRefresh(): Promise<
+    RpcResult<{ ok?: boolean; updated_count?: number; changed?: boolean; needs_login?: boolean; error?: string }>
+  > {
+    return this.call('keepalive.trigger_refresh');
+  }
+  triggerExtensionImport(): Promise<
+    RpcResult<{ ok?: boolean; updated_count?: number; needs_login?: boolean; error?: string }>
+  > {
+    return this.call('keepalive.trigger_import');
+  }
+  launchKeepaliveBrowsers(openAiStudioPage = false): Promise<
+    RpcResult<{ ok?: boolean; launched?: string[]; errors?: string[] }>
+  > {
+    return this.call('keepalive.launch_browsers', { openAiStudioPage });
+  }
+  openExtensionGuide(browser: 'firefox' | 'chrome-edge'): Promise<
+    RpcResult<{ ok?: boolean; browser?: string; directory?: string; xpiPath?: string; clipboardText?: string }>
+  > {
+    return this.call('keepalive.open_guide', { browser });
+  }
 }
 
 export const host = new WebViewHostBridge();
@@ -1041,7 +1126,7 @@ async function previewHandle<T>(action: string, params?: Record<string, unknown>
   const previewPluginMode = search.get('host') === 'plugin';
   if (action === 'host.bootstrap') {
     const payload: BootstrapPayload = {
-      version: previewPluginMode ? '1.2.0' : '1.2.0',
+      version: previewPluginMode ? '1.2.0' : '1.2.1',
       serviceStatus: {
         state: previewState.running ? 'running' : 'stopped',
         service_state: previewState.running ? 'running' : 'stopped',
@@ -1108,7 +1193,7 @@ async function previewHandle<T>(action: string, params?: Record<string, unknown>
       proxy: { mode: 'system', scheme: 'http', host: '', port: 0, has_auth: false },
       offlineSession: { state: 'cleared', expires_at_ms: 0 },
       diagnostics: {
-        version: previewPluginMode ? '1.2.0' : '1.2.0',
+        version: previewPluginMode ? '1.2.0' : '1.2.1',
         core_version: '0.3.16',
         abi: previewPluginMode ? 'arm64' : 'amd64',
         mode: 'online',

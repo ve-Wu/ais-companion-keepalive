@@ -239,6 +239,38 @@ func (rs *requestScheduler) BusyForAccount(accountID string) bool {
 	return false
 }
 
+// RebindActiveAccount updates the running execution slot (and any queued waiters
+// still referencing prevAccountID) to nextAccountID during automatic 429 failover.
+func (rs *requestScheduler) RebindActiveAccount(requestID, prevAccountID, nextAccountID string) {
+	if nextAccountID == "" {
+		return
+	}
+	now := time.Now()
+	rs.mu.Lock()
+	changed := false
+	if rs.active != nil && (requestID == "" || rs.active.id == requestID) {
+		rs.active.accountID = nextAccountID
+		changed = true
+	}
+	for _, item := range rs.queue {
+		if item != nil && !item.done && (prevAccountID == "" || item.accountID == prevAccountID) {
+			item.accountID = nextAccountID
+			if item.lease != nil {
+				item.lease.AccountID = nextAccountID
+			}
+			changed = true
+		}
+	}
+	var snap QueueSnapshot
+	if changed {
+		snap = rs.snapshotLocked(now)
+	}
+	rs.mu.Unlock()
+	if changed {
+		rs.notify(snap)
+	}
+}
+
 // Acquire enters the single execution slot immediately if idle, or waits in
 // FIFO order up to QueueTimeout. Client cancellation removes the waiter from
 // the queue immediately without blocking other requests.
