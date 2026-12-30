@@ -43,23 +43,54 @@ def camel_to_kebab(name: str) -> str:
     return "".join(out)
 
 
+def _emit_theme_css_vars(tokens: dict, theme_data: dict, indent: str = "  ") -> list[str]:
+    lines: list[str] = []
+    color_scheme = theme_data.get("colorScheme", "dark")
+    lines.append(f"{indent}color-scheme: {color_scheme};")
+    lines.append("")
+    lines.append(f"{indent}/* Semantic Tokens */")
+    for k, v in theme_data["semantic"].items():
+        lines.append(f"{indent}--mb-{camel_to_kebab(k)}: {resolve_ref(tokens, v)};")
+    lines.append("")
+    lines.append(f"{indent}/* Surface & Interaction Tints */")
+    for k, v in theme_data["surfaces"].items():
+        lines.append(f"{indent}--mb-{camel_to_kebab(k)}: {resolve_ref(tokens, v)};")
+    lines.append("")
+    lines.append(f"{indent}/* Engraved Borders & Shallow Relief */")
+    b = theme_data["border"]
+    lines.append(f"{indent}--mb-border-groove: {b['groove']};")
+    lines.append(f"{indent}--mb-border-etched: {b['etched']};")
+    lines.append(f"{indent}--mb-border-etched-strong: {b['etchedStrong']};")
+    lines.append(f"{indent}--mb-border-accent: {b['accent']};")
+    lines.append(f"{indent}--mb-border-accent-strong: {b['accentStrong']};")
+    lines.append(f"{indent}--mb-border-cavity: {b['cavityBottom']};")
+    e = theme_data["elevation"]
+    lines.append(f"{indent}--mb-relief-sm: {e['reliefSm']};")
+    lines.append(f"{indent}--mb-relief-md: {e['reliefMd']};")
+    lines.append(f"{indent}--mb-relief-sugilite: {e['reliefSugilite']};")
+    lines.append(f"{indent}--mb-recessed: {e['recessed']};")
+    lines.append(f"{indent}--mb-gleam-pulse: {e['gleamPulse']};")
+    lines.append(f"{indent}--mb-modal-shadow: {e['modalShadow']};")
+    return lines
+
+
 def generate_desktop_css(tokens: dict) -> str:
     f = tokens["foundation"]
-    s = tokens["semantic"]
     c = tokens["components"]
     p = tokens["platformOverrides"]["desktop"]
+    dark_theme = tokens["themes"]["dark"]
+    light_theme = tokens["themes"]["light"]
 
     lines = [
         "/* AUTO-GENERATED from design-system/tokens.json — DO NOT EDIT MANUALLY */",
-        ":root {",
+        ":root,",
+        ':root[data-theme="dark"] {',
         "  /* Foundation: Color */",
     ]
     for k, v in f["color"].items():
         lines.append(f"  --mb-f-{camel_to_kebab(k)}: {v};")
     lines.append("")
-    lines.append("  /* Semantic Tokens */")
-    for k, v in s.items():
-        lines.append(f"  --mb-{camel_to_kebab(k)}: {resolve_ref(tokens, v)};")
+    lines.extend(_emit_theme_css_vars(tokens, dark_theme, indent="  "))
     lines.append("")
     lines.append("  /* Typography */")
     t = f["typography"]
@@ -84,21 +115,6 @@ def generate_desktop_css(tokens: dict) -> str:
     for k, v in f["radius"].items():
         lines.append(f"  --mb-radius-{k}: {v}px;")
     lines.append("")
-    lines.append("  /* Engraved Borders & Shallow Relief */")
-    b = f["border"]
-    lines.append(f"  --mb-border-groove: {b['groove']};")
-    lines.append(f"  --mb-border-etched: {b['etched']};")
-    lines.append(f"  --mb-border-etched-strong: {b['etchedStrong']};")
-    lines.append(f"  --mb-border-accent: {b['accent']};")
-    lines.append(f"  --mb-border-accent-strong: {b['accentStrong']};")
-    lines.append(f"  --mb-border-cavity: {b['cavityBottom']};")
-    e = f["elevation"]
-    lines.append(f"  --mb-relief-sm: {e['reliefSm']};")
-    lines.append(f"  --mb-relief-md: {e['reliefMd']};")
-    lines.append(f"  --mb-relief-sugilite: {e['reliefSugilite']};")
-    lines.append(f"  --mb-recessed: {e['recessed']};")
-    lines.append(f"  --mb-gleam-pulse: {e['gleamPulse']};")
-    lines.append("")
     lines.append("  /* Mechanical Rhythm Motion */")
     m = f["motion"]
     lines.append(f"  --mb-dur-snap: {m['durationSnapMs']}ms;")
@@ -113,6 +129,18 @@ def generate_desktop_css(tokens: dict) -> str:
     lines.append(f"  --mb-control-height: {c['controlHeightDesktop']}px;")
     lines.append(f"  --mb-input-height: {c['inputHeightDesktop']}px;")
     lines.append(f"  --mb-outer-pad: {p['outerPadding']}px;")
+    lines.append("}")
+    lines.append("")
+    lines.append('/* Light Theme: Google Material 3 Light */')
+    lines.append(':root[data-theme="light"] {')
+    lines.extend(_emit_theme_css_vars(tokens, light_theme, indent="  "))
+    lines.append("}")
+    lines.append("")
+    lines.append("/* Pre-hydration OS light preference fallback when data-theme is unset */")
+    lines.append("@media (prefers-color-scheme: light) {")
+    lines.append("  :root:not([data-theme]) {")
+    lines.extend(_emit_theme_css_vars(tokens, light_theme, indent="    "))
+    lines.append("  }")
     lines.append("}")
     lines.append("")
     return "\n".join(lines)
@@ -147,12 +175,75 @@ def hex_to_kotlin_color(hex_str: str) -> str:
     raise ValueError(f"Unsupported color: {hex_str}")
 
 
+def _kotlin_argb(val: str) -> str:
+    if val.startswith("0x") or val.startswith("0X"):
+        return f"Color({val})"
+    return hex_to_kotlin_color(val)
+
+
+def _format_android_palette(tokens: dict, name: str, is_dark: bool, theme_data: dict) -> str:
+    s = theme_data["semantic"]
+    a = theme_data["android"]
+
+    def sc(key: str) -> str:
+        return hex_to_kotlin_color(resolve_ref(tokens, s[key]))
+
+    def ac(key: str) -> str:
+        return _kotlin_argb(a[key])
+
+    return f"""val {name} = MineralPalette(
+    isDark = {"true" if is_dark else "false"},
+    bgRecessed = {sc('bgRecessed')},
+    bgMonolith = {sc('bgMonolith')},
+    bgChannel = {sc('bgChannel')},
+    surfaceCeramic = {sc('surfaceCeramic')},
+    surfaceCeramicRaised = {sc('surfaceCeramicRaised')},
+    surfaceCeramicHover = {sc('surfaceCeramicHover')},
+    inkPrimary = {sc('inkPrimary')},
+    inkSecondary = {sc('inkSecondary')},
+    inkMuted = {sc('inkMuted')},
+    inkDisabled = {sc('inkDisabled')},
+    inkOnBrand = {sc('inkOnBrand')},
+    brandPrimary = {sc('brandPrimary')},
+    brandHover = {sc('brandHover')},
+    brandPressed = {sc('brandPressed')},
+    brandHighlight = {sc('brandHighlight')},
+    brandPale = {sc('brandPale')},
+    brandSurface = {ac('brandSurface')},
+    brandGleam = {ac('brandGleam')},
+    statusOk = {sc('statusOk')},
+    statusOkText = {sc('statusOkText')},
+    statusOkSurface = {sc('statusOkSurface')},
+    statusWarn = {sc('statusWarn')},
+    statusWarnText = {sc('statusWarnText')},
+    statusWarnSurface = {sc('statusWarnSurface')},
+    statusError = {sc('statusError')},
+    statusErrorText = {sc('statusErrorText')},
+    statusErrorSurface = {sc('statusErrorSurface')},
+    statusIdle = {sc('statusIdle')},
+    statusIdleText = {sc('statusIdleText')},
+    statusIdleSurface = {sc('statusIdleSurface')},
+    groove = {ac('groove')},
+    etched = {ac('etched')},
+    reliefTopEdge = {ac('reliefTopEdge')},
+    cavityEdge = {ac('cavityEdge')},
+    accentRim = {ac('accentRim')},
+    switchCheckedTrack = {ac('switchCheckedTrack')},
+    switchThumb = {ac('switchThumb')},
+    switchThumbChecked = {ac('switchThumbChecked')},
+    glyphLine = {ac('glyphLine')},
+    glyphCore = {ac('glyphCore')},
+)"""
+
+
 def generate_android_tokens_kt(tokens: dict) -> str:
     f = tokens["foundation"]["color"]
     s = tokens["semantic"]
     r = tokens["foundation"]["radius"]
     m = tokens["foundation"]["motion"]
     p = tokens["platformOverrides"]["mobile"]
+    dark_t = tokens["themes"]["dark"]
+    light_t = tokens["themes"]["light"]
 
     def sem_color(key: str) -> str:
         val = resolve_ref(tokens, s[key])
@@ -160,14 +251,79 @@ def generate_android_tokens_kt(tokens: dict) -> str:
             return hex_to_kotlin_color(val)
         return val
 
+    dark_palette_block = _format_android_palette(tokens, "MineralDarkPalette", True, dark_t)
+    light_palette_block = _format_android_palette(tokens, "MineralLightPalette", False, light_t)
+
     return f"""// AUTO-GENERATED from design-system/tokens.json — DO NOT EDIT MANUALLY
 package app.ais.local.companion.ui.theme
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
+@Immutable
+data class MineralPalette(
+    val isDark: Boolean,
+    val bgRecessed: Color,
+    val bgMonolith: Color,
+    val bgChannel: Color,
+    val surfaceCeramic: Color,
+    val surfaceCeramicRaised: Color,
+    val surfaceCeramicHover: Color,
+    val inkPrimary: Color,
+    val inkSecondary: Color,
+    val inkMuted: Color,
+    val inkDisabled: Color,
+    val inkOnBrand: Color,
+    val brandPrimary: Color,
+    val brandHover: Color,
+    val brandPressed: Color,
+    val brandHighlight: Color,
+    val brandPale: Color,
+    val brandSurface: Color,
+    val brandGleam: Color,
+    val statusOk: Color,
+    val statusOkText: Color,
+    val statusOkSurface: Color,
+    val statusWarn: Color,
+    val statusWarnText: Color,
+    val statusWarnSurface: Color,
+    val statusError: Color,
+    val statusErrorText: Color,
+    val statusErrorSurface: Color,
+    val statusIdle: Color,
+    val statusIdleText: Color,
+    val statusIdleSurface: Color,
+    val groove: Color,
+    val etched: Color,
+    val reliefTopEdge: Color,
+    val cavityEdge: Color,
+    val accentRim: Color,
+    val switchCheckedTrack: Color,
+    val switchThumb: Color,
+    val switchThumbChecked: Color,
+    val glyphLine: Color,
+    val glyphCore: Color,
+)
+
+{dark_palette_block}
+
+{light_palette_block}
+
+val LocalMineralPalette = staticCompositionLocalOf {{ MineralDarkPalette }}
+
+object MineralTheme {{
+    val colors: MineralPalette
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalMineralPalette.current
+}}
+
 object MineralColors {{
-    // Foundation Matte Ceramic Scale (70%)
+    // Dark Foundation Matte Ceramic Scale (70%)
     val Charcoal950 = {hex_to_kotlin_color(f['charcoal950'])}
     val Charcoal900 = {hex_to_kotlin_color(f['charcoal900'])}
     val Charcoal850 = {hex_to_kotlin_color(f['charcoal850'])}
@@ -176,23 +332,39 @@ object MineralColors {{
     val Ceramic600 = {hex_to_kotlin_color(f['ceramic600'])}
     val Ceramic500 = {hex_to_kotlin_color(f['ceramic500'])}
 
+    // Light Foundation Porcelain Quartzite Scale (70%)
+    val Porcelain000 = {hex_to_kotlin_color(f['porcelain000'])}
+    val Porcelain050 = {hex_to_kotlin_color(f['porcelain050'])}
+    val Porcelain100 = {hex_to_kotlin_color(f['porcelain100'])}
+    val Porcelain150 = {hex_to_kotlin_color(f['porcelain150'])}
+    val Porcelain200 = {hex_to_kotlin_color(f['porcelain200'])}
+    val Porcelain250 = {hex_to_kotlin_color(f['porcelain250'])}
+    val Porcelain300 = {hex_to_kotlin_color(f['porcelain300'])}
+
     // Brand Sugilite Mineral Scale (10%)
+    val Sugilite800 = {hex_to_kotlin_color(f['sugilite800'])}
+    val Sugilite750 = {hex_to_kotlin_color(f['sugilite750'])}
     val Sugilite700 = {hex_to_kotlin_color(f['sugilite700'])}
+    val Sugilite650 = {hex_to_kotlin_color(f['sugilite650'])}
     val Sugilite600 = {hex_to_kotlin_color(f['sugilite600'])}
     val Sugilite500 = {hex_to_kotlin_color(f['sugilite500'])}
     val Sugilite400 = {hex_to_kotlin_color(f['sugilite400'])}
     val MistViolet300 = {hex_to_kotlin_color(f['mistViolet300'])}
     val MistViolet200 = {hex_to_kotlin_color(f['mistViolet200'])}
-    val BrandSurface = Color(0x2974518F)
-    val BrandGleam = Color(0x42B39ACB)
+    val BrandSurface = {_kotlin_argb(dark_t['android']['brandSurface'])}
+    val BrandGleam = {_kotlin_argb(dark_t['android']['brandGleam'])}
 
-    // Bone White & Mineral Ash Ink (20%)
+    // Bone White & Obsidian Mineral Ink (20%)
     val Bone100 = {hex_to_kotlin_color(f['bone100'])}
     val Bone200 = {hex_to_kotlin_color(f['bone200'])}
     val Ash400 = {hex_to_kotlin_color(f['ash400'])}
     val Ash500 = {hex_to_kotlin_color(f['ash500'])}
+    val Obsidian900 = {hex_to_kotlin_color(f['obsidian900'])}
+    val Obsidian700 = {hex_to_kotlin_color(f['obsidian700'])}
+    val Obsidian500 = {hex_to_kotlin_color(f['obsidian500'])}
+    val Obsidian300 = {hex_to_kotlin_color(f['obsidian300'])}
 
-    // Independent Semantic Status Colors
+    // Independent Semantic Status Colors (Dark Defaults)
     val StatusOk = {sem_color('statusOk')}
     val StatusOkText = {sem_color('statusOkText')}
     val StatusOkSurface = {sem_color('statusOkSurface')}
@@ -209,12 +381,12 @@ object MineralColors {{
     val StatusIdleText = {sem_color('statusIdleText')}
     val StatusIdleSurface = {sem_color('statusIdleSurface')}
 
-    // Engraved Grooves & Chamfer Highlights
-    val Groove = Color(0x16E7E3E8)
-    val Etched = Color(0x26E7E3E8)
-    val ReliefTopEdge = Color(0x18E7E3E8)
-    val CavityEdge = Color(0x9E08070B)
-    val AccentRim = Color(0x6BB39ACB)
+    // Engraved Grooves & Chamfer Highlights (Dark Defaults)
+    val Groove = {_kotlin_argb(dark_t['android']['groove'])}
+    val Etched = {_kotlin_argb(dark_t['android']['etched'])}
+    val ReliefTopEdge = {_kotlin_argb(dark_t['android']['reliefTopEdge'])}
+    val CavityEdge = {_kotlin_argb(dark_t['android']['cavityEdge'])}
+    val AccentRim = {_kotlin_argb(dark_t['android']['accentRim'])}
 }}
 
 object MineralMetrics {{
@@ -297,70 +469,52 @@ def _draw_circle(buf: bytearray, size: int, cx: float, cy: float, r: float, rgb:
                 _blend(buf, size, size, x, y, (rgb[0], rgb[1], rgb[2], cov))
 
 
-def _point_in_oct(px: float, py: float, m: float, cut: float) -> float:
-    """Signed distance approximation for chamfered octagon inside [m, 48-m]."""
-    cx, cy = 24.0, 24.0
-    ax, ay = abs(px - cx), abs(py - cy)
-    half = 24.0 - m
-    d_box = max(ax - half, ay - half)
-    d_diag = ((ax + ay) - (2.0 * half - cut)) / math.sqrt(2.0)
-    return max(d_box, d_diag)
+def _sd_rounded_rect(px: float, py: float, cx: float, cy: float, hx: float, hy: float, r: float) -> float:
+    dx = abs(px - cx) - (hx - r)
+    dy = abs(py - cy) - (hy - r)
+    return math.hypot(max(dx, 0.0), max(dy, 0.0)) + min(max(dx, dy), 0.0) - r
+
+
+def _sd_four_point_spark(px: float, py: float, cx: float, cy: float, radius: float) -> float:
+    """Smooth astroid / Gemini-inspired 4-point star signed distance approximation."""
+    ax = abs(px - cx) / radius
+    ay = abs(py - cy) / radius
+    # Superellipse with p = 0.58 gives a crisp, balanced Material spark silhouette.
+    v = (ax ** 0.58 + ay ** 0.58) ** (1.0 / 0.58) - 1.0
+    return v * radius * 0.45
 
 
 def _render_brand_png(size: int) -> bytes:
     buf = bytearray(size * size * 4)
     scale = size / 48.0
-    # 1. Matte ash-black chamfered ceramic monolith base (#1C1B20 with subtle top chamfer)
+    # 1. Google Material 3 rounded squircle badge (#0B57D0 -> #1A73E8)
     for y in range(size):
         for x in range(size):
             px, py = (x + 0.5) / scale, (y + 0.5) / scale
-            sd = _point_in_oct(px, py, 2.0, 9.5) * scale
+            sd = _sd_rounded_rect(px, py, 24.0, 24.0, 21.5, 21.5, 11.0) * scale
             cov = max(0.0, min(1.0, 0.55 - sd))
             if cov > 0:
-                # Subtle ceramic curvature luminance
-                t = max(0.0, min(1.0, py / 48.0))
-                r = int(38 - t * 12)
-                g = int(35 - t * 10)
-                b = int(44 - t * 14)
+                t = max(0.0, min(1.0, (px * 0.35 + py * 0.65) / 48.0))
+                r = int(26 - t * 15)   # #1A73E8 -> #0B57D0
+                g = int(115 - t * 28)
+                b = int(232 - t * 24)
                 _blend(buf, size, size, x, y, (r, g, b, cov))
-                # Fine etched perimeter rim
-                rim = max(0.0, min(1.0, 1.15 - abs(sd + 1.0 * scale)))
-                if rim > 0:
-                    _blend(buf, size, size, x, y, (179, 154, 203, rim * 0.42))
 
-    bone = (231, 227, 232)
-    sugilite = (116, 81, 143)
-    mist = (179, 154, 203)
+    # 2. Subtle bridge ring connecting local client <-> AI Studio
+    _draw_circle(buf, size, 24.0, 24.0, 13.0, (211, 227, 253), fill=False, stroke=1.6, alpha=0.45)
 
-    # 2. Stem + lateral bionic branches
-    _draw_line(buf, size, (24, 39), (24, 22), 2.1, bone, 0.92)
-    _draw_line(buf, size, (18.5, 39), (29.5, 39), 1.8, bone, 0.72)
-    _draw_line(buf, size, (24, 28), (14, 20), 1.9, bone, 0.88)
-    _draw_line(buf, size, (14, 20), (14, 13.5), 1.9, bone, 0.88)
-    _draw_line(buf, size, (24, 28), (34, 20), 1.9, bone, 0.88)
-    _draw_line(buf, size, (34, 20), (34, 13.5), 1.9, bone, 0.88)
-    _draw_line(buf, size, (24, 22), (24, 10.5), 2.2, mist, 1.0)
-
-    # 3. Calibrated reticle ring
-    _draw_circle(buf, size, 24, 22, 7.2, sugilite, fill=False, stroke=1.2, alpha=0.85)
-
-    # 4. Central Sugilite crystal diamond
+    # 3. Crisp centered 4-point Material spark in pure white
     for y in range(size):
         for x in range(size):
             px, py = (x + 0.5) / scale, (y + 0.5) / scale
-            d_dia = (abs(px - 24.0) + abs(py - 22.0) - 4.6) * scale
-            cov = max(0.0, min(1.0, 0.55 - d_dia))
+            sd_spark = _sd_four_point_spark(px, py, 24.0, 24.0, 11.5) * scale
+            cov = max(0.0, min(1.0, 0.6 - sd_spark))
             if cov > 0:
-                _blend(buf, size, size, x, y, (sugilite[0], sugilite[1], sugilite[2], cov))
-            rim = max(0.0, min(1.0, 0.9 - abs(d_dia)))
-            if rim > 0:
-                _blend(buf, size, size, x, y, (mist[0], mist[1], mist[2], rim * 0.95))
+                _blend(buf, size, size, x, y, (255, 255, 255, cov))
 
-    # 5. Terminal mineral nodes
-    _draw_circle(buf, size, 24, 10.2, 2.7, mist, fill=True, alpha=1.0)
-    _draw_circle(buf, size, 14, 12.8, 2.3, bone, fill=True, alpha=0.95)
-    _draw_circle(buf, size, 34, 12.8, 2.3, bone, fill=True, alpha=0.95)
-    _draw_circle(buf, size, 24, 22, 1.5, bone, fill=True, alpha=0.95)
+    # 4. Pair of clean bridge nodes (top-right & bottom-left)
+    _draw_circle(buf, size, 34.0, 14.0, 2.8, (211, 227, 253), fill=True, alpha=0.98)
+    _draw_circle(buf, size, 14.0, 34.0, 2.4, (211, 227, 253), fill=True, alpha=0.88)
 
     # Encode PNG
     raw = bytearray()
@@ -403,12 +557,8 @@ def write_android_drawables(res_dir: Path):
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path android:fillColor="#1C1B20" android:pathData="M0,0h108v108h-108z" />
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#2A2830"
-        android:strokeWidth="1"
-        android:pathData="M54,10 L90,26 L98,62 L82,94 L26,94 L10,62 L18,26 Z" />
+    <path android:fillColor="#0B57D0" android:pathData="M0,0h108v108h-108z" />
+    <path android:fillColor="#1A73E8" android:pathData="M0,0 L108,0 L108,68 Q54,96 0,58 Z" />
 </vector>
 """,
         encoding="utf-8",
@@ -421,41 +571,19 @@ def write_android_drawables(res_dir: Path):
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Octagonal Ceramic Monolith Frame -->
-    <path
-        android:fillColor="#222027"
-        android:strokeColor="#6BB39ACB"
-        android:strokeWidth="1.6"
-        android:pathData="M38,22 L70,22 L86,38 L86,70 L70,86 L38,86 L22,70 L22,38 Z" />
-    <!-- Primary Bionic Stem & Branches -->
-    <path
-        android:strokeColor="#E7E3E8"
-        android:strokeWidth="2.4"
-        android:strokeLineCap="square"
-        android:pathData="M54,77 L54,51 M46,77 L62,77 M54,60 L38,47 L38,37 M54,60 L70,47 L70,37" />
-    <!-- Central Sugilite Conduit -->
-    <path
-        android:strokeColor="#B39ACB"
-        android:strokeWidth="2.5"
-        android:strokeLineCap="square"
-        android:pathData="M54,51 L54,32" />
-    <!-- Calibrated Ring -->
+    <!-- Subtle connection orbit -->
     <path
         android:fillColor="#00000000"
-        android:strokeColor="#74518F"
-        android:strokeWidth="1.5"
-        android:pathData="M54,41 A10,10 0 1,1 53.99,41 Z" />
-    <!-- Central Sugilite Mineral Diamond -->
+        android:strokeColor="#70D3E3FD"
+        android:strokeWidth="2.4"
+        android:pathData="M54,31 A23,23 0 1,1 53.99,31 Z" />
+    <!-- Material 4-point spark -->
     <path
-        android:fillColor="#74518F"
-        android:strokeColor="#B39ACB"
-        android:strokeWidth="1.8"
-        android:pathData="M54,44 L61,51 L54,58 L47,51 Z" />
-    <!-- Terminal Mineral Nodes -->
-    <path android:fillColor="#B39ACB" android:pathData="M54,28.5 A3.5,3.5 0 1,1 53.99,28.5 Z" />
-    <path android:fillColor="#E7E3E8" android:pathData="M38,33.5 A3,3 0 1,1 37.99,33.5 Z" />
-    <path android:fillColor="#E7E3E8" android:pathData="M70,33.5 A3,3 0 1,1 69.99,33.5 Z" />
-    <path android:fillColor="#E7E3E8" android:pathData="M54,49 A2,2 0 1,1 53.99,49 Z" />
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,32 C54.8,44.5 63.5,53.2 76,54 C63.5,54.8 54.8,63.5 54,76 C53.2,63.5 44.5,54.8 32,54 C44.5,53.2 53.2,44.5 54,32 Z" />
+    <!-- Bridge nodes -->
+    <path android:fillColor="#D3E3FD" android:pathData="M71.5,33.5 A4,4 0 1,1 71.49,33.5 Z" />
+    <path android:fillColor="#D3E3FD" android:pathData="M36.5,68.5 A3.5,3.5 0 1,1 36.49,68.5 Z" />
 </vector>
 """,
         encoding="utf-8",
@@ -469,17 +597,9 @@ def write_android_drawables(res_dir: Path):
     android:viewportWidth="24"
     android:viewportHeight="24">
     <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="1.6"
-        android:strokeLineCap="square"
-        android:pathData="M12,20 L12,5 M9,20 L15,20 M12,14 L6,9.5 L6,6.5 M12,14 L18,9.5 L18,6.5" />
-    <path
         android:fillColor="#FFFFFF"
-        android:pathData="M12,8.5 L15,11.5 L12,14.5 L9,11.5 Z" />
-    <path android:fillColor="#FFFFFF" android:pathData="M12,3.2 A1.5,1.5 0 1,1 11.99,3.2 Z" />
-    <path android:fillColor="#FFFFFF" android:pathData="M6,5 A1.3,1.3 0 1,1 5.99,5 Z" />
-    <path android:fillColor="#FFFFFF" android:pathData="M18,5 A1.3,1.3 0 1,1 17.99,5 Z" />
+        android:pathData="M12,3 C12.4,8.6 15.4,11.6 21,12 C15.4,12.4 12.4,15.4 12,21 C11.6,15.4 8.6,12.4 3,12 C8.6,11.6 11.6,8.6 12,3 Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M18.2,4.3 A1.6,1.6 0 1,1 18.19,4.3 Z" />
 </vector>
 """,
         encoding="utf-8",
@@ -511,7 +631,7 @@ def main():
 
     write_windows_ico(ROOT / "windows" / "ais-companion.ico")
     write_android_drawables(ROOT / "android" / "app" / "src" / "main" / "res")
-    print("Generated Mineral Bloom design tokens, symbols, Windows .ico, and Android drawables.")
+    print("Generated Material 3 design tokens, symbols, Windows .ico, and Android drawables.")
 
 
 if __name__ == "__main__":

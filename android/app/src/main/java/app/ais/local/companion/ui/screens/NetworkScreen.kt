@@ -1,12 +1,16 @@
 package app.ais.local.companion.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -14,17 +18,21 @@ import androidx.compose.ui.unit.sp
 import app.ais.local.companion.ConfigVault
 import app.ais.local.companion.ui.CompanionUiSnapshot
 import app.ais.local.companion.ui.components.*
-import app.ais.local.companion.ui.theme.MineralColors
 import app.ais.local.companion.ui.theme.MineralMetrics
+import app.ais.local.companion.ui.theme.MineralTheme
+import app.ais.local.companion.ui.theme.MineralThemeMode
 
 @Composable
 fun NetworkScreen(
     ui: CompanionUiSnapshot,
+    themeMode: MineralThemeMode,
+    onThemeModeChange: (MineralThemeMode) -> Unit,
     onSavePortAndQueue: (port: Int, queueMax: Int, queueTimeoutSec: Int) -> Unit,
     onTestProxy: (ConfigVault.ProxySettings, (Boolean, String) -> Unit) -> Unit,
     onSaveProxy: (ConfigVault.ProxySettings, preserveAuth: Boolean) -> Unit,
     onResetProxy: () -> Unit,
 ) {
+    val c = MineralTheme.colors
     var portText by remember(ui.listenPort) { mutableStateOf(ui.listenPort.toString()) }
     var queueMaxText by remember(ui.queueMaxSize) { mutableStateOf(ui.queueMaxSize.toString()) }
     var queueTimeoutText by remember(ui.queueTimeoutSec) { mutableStateOf(ui.queueTimeoutSec.toString()) }
@@ -54,6 +62,8 @@ fun NetworkScreen(
         password = if (!authEdited && hasSavedAuth) ui.proxy.password else proxyPass
     }
 
+    val cardShape = RoundedCornerShape(MineralMetrics.RadiusMd)
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -63,46 +73,54 @@ fun NetworkScreen(
             .padding(bottom = 28.dp),
     ) {
         MonolithEditorialHeader(
-            index = "04",
-            sectionName = "导管拓扑",
-            subTag = "端口 · 代理 · 队列",
-            title = "网络与调度配置",
-            subtitle = "修改严格环回监听端口、有界 FIFO 队列以及上游代理（凭据以 Android Keystore 加密存储）。",
+            index = "",
+            sectionName = "",
+            subTag = "",
+            title = "设置",
+            subtitle = "调整本地端口、网络代理与界面主题。",
             symbol = BionicSymbolId.Network,
             gleamKey = ui.gleamKey,
         )
 
-        // 04.A Listen Port & Queue
-        MonolithSectionHeader(code = "04.A", title = "环回监听与请求队列")
+        // Listen Port & Queue
+        MonolithSectionHeader(code = "", title = "端口与排队")
 
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(cardShape)
+                .background(c.surfaceCeramic)
+                .border(1.dp, c.groove, cardShape)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             MineralTextField(
                 value = portText,
-                onValueChange = { portText = it.filter { c -> c.isDigit() }.take(5) },
-                label = "本地监听端口（127.0.0.1，1024–65535）",
+                onValueChange = { portText = it.filter { ch -> ch.isDigit() }.take(5) },
+                label = "本地端口（1024–65535）",
                 monospace = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             )
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MineralTextField(
                     value = queueMaxText,
-                    onValueChange = { queueMaxText = it.filter { c -> c.isDigit() }.take(2) },
-                    label = "排队容量 (0–32)",
+                    onValueChange = { queueMaxText = it.filter { ch -> ch.isDigit() }.take(2) },
+                    label = "最大排队数 (0–32)",
                     monospace = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.weight(1f),
                 )
                 MineralTextField(
                     value = queueTimeoutText,
-                    onValueChange = { queueTimeoutText = it.filter { c -> c.isDigit() }.take(3) },
-                    label = "排队超时 (1–300s)",
+                    onValueChange = { queueTimeoutText = it.filter { ch -> ch.isDigit() }.take(3) },
+                    label = "等待上限 (秒)",
                     monospace = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.weight(1f),
                 )
             }
             CeramicButton(
-                text = "保存监听与队列配置",
+                text = "保存端口与排队设置",
                 onClick = {
                     val p = portText.trim().toIntOrNull() ?: ui.listenPort
                     val qm = queueMaxText.trim().toIntOrNull() ?: ui.queueMaxSize
@@ -114,11 +132,19 @@ fun NetworkScreen(
             )
         }
 
-        // 04.B Upstream Proxy
-        MonolithSectionHeader(code = "04.B", title = "上游代理配置")
+        // Upstream Proxy
+        MonolithSectionHeader(code = "", title = "网络代理")
 
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("代理模式", fontSize = 12.sp, color = MineralColors.Bone200)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(cardShape)
+                .background(c.surfaceCeramic)
+                .border(1.dp, c.groove, cardShape)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("代理模式", fontSize = 12.5.sp, color = c.inkSecondary)
             SegmentedMineralBar(
                 options = listOf(
                     "system" to "跟随系统",
@@ -136,7 +162,7 @@ fun NetworkScreen(
 
             if (isCustom) {
                 if (proxyMode == "http") {
-                    Text("代理协议", fontSize = 12.sp, color = MineralColors.Bone200)
+                    Text("代理协议", fontSize = 12.5.sp, color = c.inkSecondary)
                     SegmentedMineralBar(
                         options = listOf("http" to "HTTP", "https" to "HTTPS"),
                         selected = if (proxyScheme == "https") "https" else "http",
@@ -155,7 +181,7 @@ fun NetworkScreen(
                     )
                     MineralTextField(
                         value = proxyPort,
-                        onValueChange = { proxyPort = it.filter { c -> c.isDigit() }.take(5) },
+                        onValueChange = { proxyPort = it.filter { ch -> ch.isDigit() }.take(5) },
                         label = "端口",
                         placeholder = "7890",
                         monospace = true,
@@ -237,6 +263,39 @@ fun NetworkScreen(
                 },
                 style = CeramicButtonStyle.PRIMARY,
                 modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        // Theme Settings
+        MonolithSectionHeader(code = "", title = "外观主题")
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(cardShape)
+                .background(c.surfaceCeramic)
+                .border(1.dp, c.groove, cardShape)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            SegmentedMineralBar(
+                options = listOf(
+                    MineralThemeMode.LIGHT to "浅色",
+                    MineralThemeMode.DARK to "深色",
+                    MineralThemeMode.SYSTEM to "跟随系统",
+                ),
+                selected = themeMode,
+                onSelect = onThemeModeChange,
+            )
+            Text(
+                text = when (themeMode) {
+                    MineralThemeMode.LIGHT -> "浅色模式：明亮通透的 Material 3 表面层级，状态栏与导航栏同步为浅色。"
+                    MineralThemeMode.DARK -> "深色模式：低眩光深灰背景与柔和蓝色强调，适合夜间阅读。"
+                    MineralThemeMode.SYSTEM -> "自动跟随 Android 系统深浅色设置切换外观。"
+                },
+                fontSize = 12.5.sp,
+                lineHeight = 18.sp,
+                color = c.inkMuted,
             )
         }
     }

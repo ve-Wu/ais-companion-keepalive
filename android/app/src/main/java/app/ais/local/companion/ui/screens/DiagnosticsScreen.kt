@@ -22,8 +22,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.ais.local.companion.ui.*
 import app.ais.local.companion.ui.components.*
-import app.ais.local.companion.ui.theme.MineralColors
 import app.ais.local.companion.ui.theme.MineralMetrics
+import app.ais.local.companion.ui.theme.MineralTheme
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -41,6 +41,7 @@ fun DiagnosticsScreen(
     onCancelUpdate: () -> Unit,
     onInstallDownloadedApk: (path: String, sha256: String) -> Unit,
 ) {
+    val c = MineralTheme.colors
     var probeNetwork by remember { mutableStateOf(false) }
     var updateChannel by remember(ui.updateStatus) {
         mutableStateOf(ui.updateStatus?.optString("channel", "stable")?.ifBlank { "stable" } ?: "stable")
@@ -50,15 +51,16 @@ fun DiagnosticsScreen(
     val diag = ui.diagnostics
     val health = ui.health ?: diag?.optJSONObject("health")
     val layers = listOf(
-        Triple("L1", "本地环回监听", health?.optString("local_listener") ?: if (ui.isRunningLike) "ok" else "stopped"),
-        Triple("L2", "Go 核心引擎", health?.optString("go_core") ?: if (ui.isRunningLike) "ok" else "stopped"),
-        Triple("L3", "JNI 控制通道", health?.optString("control_channel") ?: if (ui.isRunningLike) "ok" else "stopped"),
-        Triple("L4", "上游网络层", health?.optString("upstream_network") ?: "idle"),
-        Triple("L5", "活动账户认证", health?.optString("active_account_auth") ?: ui.activeAccountState),
-        Triple("L6", "生成运行时", health?.optString("generation_runtime") ?: "idle"),
+        Triple("本地接口", "接收酒馆请求的端口", health?.optString("local_listener") ?: if (ui.isRunningLike) "ok" else "stopped"),
+        Triple("核心服务", "本地主程序运行状态", health?.optString("go_core") ?: if (ui.isRunningLike) "ok" else "stopped"),
+        Triple("内部通信", "界面与后台的连接", health?.optString("control_channel") ?: if (ui.isRunningLike) "ok" else "stopped"),
+        Triple("外部网络", "连接 Google 的网络", health?.optString("upstream_network") ?: "idle"),
+        Triple("账号登录", "当前 Google 账号状态", health?.optString("active_account_auth") ?: ui.activeAccountState),
+        Triple("对话引擎", "模型对话与回复状态", health?.optString("generation_runtime") ?: "idle"),
     )
 
     val timeFmt = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
+    val cardShape = RoundedCornerShape(MineralMetrics.RadiusMd)
 
     Column(
         modifier = Modifier
@@ -68,59 +70,56 @@ fun DiagnosticsScreen(
             .padding(bottom = 28.dp),
     ) {
         MonolithEditorialHeader(
-            index = "05",
-            sectionName = "节律断层",
-            subTag = "6 层零探活 · 更新",
-            title = "健康诊断与更新",
-            subtitle = "脱敏诊断绝不包含 Cookie、密钥或对话正文。健康检查绝不发送模型生成请求。",
+            index = "",
+            sectionName = "",
+            subTag = "",
+            title = "诊断与更新",
+            subtitle = "查看各模块状态与近期对话统计，导出的排障报告会自动隐藏密码、Cookie 和聊天内容。",
             symbol = BionicSymbolId.Diagnostics,
             gleamKey = ui.gleamKey,
         )
 
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(10.dp))
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             CeramicButton(
-                text = "导出脱敏诊断",
+                text = "导出排障报告",
                 onClick = onExportDiagnostics,
                 style = CeramicButtonStyle.PRIMARY,
                 modifier = Modifier.weight(1f),
             )
             CeramicButton(
-                text = "刷新诊断",
+                text = "重新检查",
                 onClick = { onRefreshDiagnostics(probeNetwork) },
                 style = CeramicButtonStyle.SECONDARY,
                 modifier = Modifier.weight(1f),
             )
         }
 
-        // 05.A 6-Layer Health Matrix
+        // Health Matrix
         MonolithSectionHeader(
-            code = "05.A",
-            title = "6 层健康矩阵",
+            code = "",
+            title = "各模块运行状态",
             trailing = {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("探测网络", fontSize = 11.5.sp, color = MineralColors.Ash400)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("同时测网", fontSize = 12.sp, color = c.inkMuted)
                     MechanicalSwitch(checked = probeNetwork, onCheckedChange = { probeNetwork = it })
                 }
             },
         )
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(MineralMetrics.RadiusMd))
-                .border(1.dp, MineralColors.Groove, RoundedCornerShape(MineralMetrics.RadiusMd))
-                .background(MineralColors.Charcoal850),
-        ) {
-            layers.chunked(2).forEachIndexed { rowIdx, pair ->
-                if (rowIdx > 0) HorizontalDivider(thickness = 1.dp, color = MineralColors.Groove)
-                Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-                    pair.forEachIndexed { colIdx, (code, name, rawVal) ->
-                        if (colIdx > 0) Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(MineralColors.Groove))
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            layers.chunked(2).forEach { pair ->
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    pair.forEach { (name, hint, rawVal) ->
                         val (lbl, tone) = healthStateUi(rawVal)
                         Column(
-                            modifier = Modifier.weight(1f).padding(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(cardShape)
+                                .background(c.surfaceCeramic)
+                                .border(1.dp, c.groove, cardShape)
+                                .padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Row(
@@ -128,11 +127,10 @@ fun DiagnosticsScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(code, fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, color = MineralColors.Ash500)
+                                Text(name, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.inkPrimary)
                                 StatusDiamondBadge(label = lbl, tone = tone)
                             }
-                            Text(name, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = MineralColors.Bone100)
-                            Text(rawVal, fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, color = MineralColors.Ash400, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(hint, fontSize = 11.5.sp, color = c.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -141,15 +139,15 @@ fun DiagnosticsScreen(
 
         Spacer(Modifier.height(12.dp))
 
-        // Runtime & 0.5.5 Environment Summary
+        // Runtime Summary
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(MineralMetrics.RadiusSm))
-                .border(1.dp, MineralColors.Groove, RoundedCornerShape(MineralMetrics.RadiusSm))
-                .background(MineralColors.Charcoal950)
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+                .clip(cardShape)
+                .border(1.dp, c.groove, cardShape)
+                .background(c.bgChannel)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             val coreVer = diag?.optString("core_version")?.ifBlank { "待启动" } ?: "待启动"
             val sm = diag?.optString("spidermonkey")?.ifBlank { "—" } ?: "—"
@@ -157,33 +155,33 @@ fun DiagnosticsScreen(
             val succ = diag?.optLong("successful", 0L) ?: 0L
             val fail = diag?.optLong("failed", 0L) ?: 0L
             val canc = diag?.optLong("cancelled", 0L) ?: 0L
-            Text("核心：$coreVer · ABI ${diag?.optString("abi", "arm64-v8a") ?: "arm64-v8a"}", fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, color = MineralColors.Bone200)
-            Text("出口环境：$envText", fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, color = MineralColors.MistViolet300)
-            Text("SpiderMonkey：$sm", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = MineralColors.Ash400)
-            Text("请求统计：成功 $succ · 失败 $fail · 取消 $canc · 回收 ${diag?.optString("cleanup", "—") ?: "—"}", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = MineralColors.Ash400)
+            Text("核心：$coreVer · ABI ${diag?.optString("abi", "arm64-v8a") ?: "arm64-v8a"}", fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = c.inkSecondary)
+            Text("出口环境：$envText", fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = c.brandHighlight)
+            Text("SpiderMonkey：$sm", fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, color = c.inkMuted)
+            Text("请求统计：成功 $succ · 失败 $fail · 取消 $canc · 回收 ${diag?.optString("cleanup", "—") ?: "—"}", fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, color = c.inkMuted)
         }
 
-        // 05.B Request History
+        // Request History
         MonolithSectionHeader(
-            code = "05.B",
-            title = "最近请求遥测（${ui.history.size}）",
+            code = "",
+            title = "近期对话记录（${ui.history.size}）",
             trailing = if (ui.history.isNotEmpty()) {
                 { CeramicButton(text = "清空", onClick = onClearHistory, style = CeramicButtonStyle.GHOST, compact = true) }
             } else null,
         )
 
         if (ui.history.isEmpty()) {
-            EngravedBanner(text = "尚无请求遥测记录。发起聊天后将记录耗时、Token 统计与重试分类（绝不含文本）。", tone = StatusTone.IDLE)
+            EngravedBanner(text = "还没有对话记录。发消息后会记录耗时和用量，绝不保存聊天内容。", tone = StatusTone.IDLE)
         } else {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(MineralMetrics.RadiusSm))
-                    .border(1.dp, MineralColors.Etched, RoundedCornerShape(MineralMetrics.RadiusSm))
-                    .background(MineralColors.Charcoal850),
+                    .clip(cardShape)
+                    .border(1.dp, c.groove, cardShape)
+                    .background(c.surfaceCeramic),
             ) {
                 ui.history.take(20).forEachIndexed { idx, item ->
-                    if (idx > 0) HorizontalDivider(thickness = 1.dp, color = MineralColors.Groove)
+                    if (idx > 0) HorizontalDivider(thickness = 1.dp, color = c.groove)
                     val ok = item.status == "completed" || item.status == "ok"
                     val tone = when {
                         item.errorCode.isNotBlank() -> StatusTone.ERROR
@@ -197,8 +195,8 @@ fun DiagnosticsScreen(
                             .clickable(enabled = item.errorCode.isNotBlank()) {
                                 onExplainError(item.errorCode) { exp -> explainedError = exp }
                             }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -208,9 +206,9 @@ fun DiagnosticsScreen(
                             Text(
                                 text = item.modelId,
                                 fontFamily = FontFamily.Monospace,
-                                fontSize = 12.5.sp,
+                                fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = MineralColors.Bone100,
+                                color = c.inkPrimary,
                                 modifier = Modifier.weight(1f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -226,22 +224,30 @@ fun DiagnosticsScreen(
                         Text(
                             text = "$tStr · 首字 ${item.firstByteMs}ms / 总 ${item.totalMs}ms$tokStr$retryStr",
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            color = MineralColors.Ash400,
+                            fontSize = 11.5.sp,
+                            color = c.inkMuted,
                         )
                     }
                 }
             }
         }
 
-        // 05.C In-App Updates
-        MonolithSectionHeader(code = "05.C", title = "应用内安全更新")
+        // In-App Updates
+        MonolithSectionHeader(code = "", title = "版本更新")
 
         val upd = ui.updateStatus
         val updState = upd?.optString("state", "idle") ?: "idle"
         val updInfo = upd?.optJSONObject("info")
 
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(cardShape)
+                .background(c.surfaceCeramic)
+                .border(1.dp, c.groove, cardShape)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             SegmentedMineralBar(
                 options = listOf("stable" to "稳定版通道", "prerelease" to "测试版通道"),
                 selected = updateChannel,
@@ -266,12 +272,12 @@ fun DiagnosticsScreen(
 
             if (updState == "downloading") {
                 val pct = upd?.optInt("progress_percent", 0) ?: 0
-                Text("正在下载并准备 SHA-256 校验：$pct%", fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, color = MineralColors.MistViolet300)
+                Text("正在下载并准备 SHA-256 校验：$pct%", fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = c.brandHighlight)
                 LinearProgressIndicator(
                     progress = { pct / 100f },
-                    modifier = Modifier.fillMaxWidth().height(4.dp),
-                    color = MineralColors.MistViolet300,
-                    trackColor = MineralColors.Charcoal950,
+                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(99.dp)),
+                    color = c.brandPrimary,
+                    trackColor = c.groove,
                 )
             }
 
@@ -312,14 +318,15 @@ fun DiagnosticsScreen(
     explainedError?.let { exp ->
         AlertDialog(
             onDismissRequest = { explainedError = null },
-            containerColor = MineralColors.Charcoal850,
-            titleContentColor = MineralColors.Bone100,
-            textContentColor = MineralColors.Bone200,
+            containerColor = c.surfaceCeramicRaised,
+            shape = RoundedCornerShape(28.dp),
+            titleContentColor = c.inkPrimary,
+            textContentColor = c.inkSecondary,
             title = { Text(exp.optString("title", "错误诊断说明")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     TechnicalTag(exp.optString("code"), brand = true)
-                    Text(exp.optString("message"), fontSize = 13.sp)
+                    Text(exp.optString("message"), fontSize = 13.5.sp)
                     EngravedBanner(text = "建议：${exp.optString("suggestion")}", tone = StatusTone.BRAND)
                 }
             },

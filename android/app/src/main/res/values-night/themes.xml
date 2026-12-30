@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.AisCompanion" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/mineral_surface_launch</item>
+        <item name="android:colorBackground">@color/mineral_surface_launch</item>
+        <item name="android:statusBarColor">@color/mineral_bar_launch</item>
+        <item name="android:navigationBarColor">@color/mineral_bar_launch</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+    <color name="mineral_surface_launch">#131314</color>
+    <color name="mineral_bar_launch">#1E1F20</color>
+</resources>

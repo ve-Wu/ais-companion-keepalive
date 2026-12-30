@@ -5,6 +5,7 @@
     const PORT_STORAGE_KEY = 'ais_companion_port';
     const VERIFIED_PORT_KEY = 'ais_companion_verified_port';
     const CONFIGURED_PORT_KEY = 'ais_companion_configured_port';
+    const THEME_STORAGE_KEY = 'ais_companion_theme';
     const PLUGIN_META_PATH = '/api/plugins/ais-companion/meta';
     const PLUGIN_RPC_PATH = '/api/plugins/ais-companion/rpc';
     const DEFAULT_PLUGIN_UI_PATH = '/api/plugins/ais-companion/ui';
@@ -144,19 +145,99 @@
         return node;
     }
 
+    function readThemePreference() {
+        try {
+            const saved = localStorage.getItem(THEME_STORAGE_KEY);
+            if (saved === 'light' || saved === 'dark' || saved === 'system') return saved;
+        } catch { /* ignore storage errors */ }
+        return 'system';
+    }
+
+    function saveThemePreference(pref) {
+        try { localStorage.setItem(THEME_STORAGE_KEY, pref); } catch { /* ignore */ }
+    }
+
+    function parseCssRgb(raw) {
+        if (typeof raw !== 'string') return null;
+        const m = raw.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+        if (!m) return null;
+        const alpha = m[4] === undefined ? 1 : Number(m[4]);
+        if (!Number.isFinite(alpha) || alpha <= 0.05) return null;
+        return [Number(m[1]), Number(m[2]), Number(m[3])];
+    }
+
+    function relativeLuminance(rgb) {
+        if (!rgb) return null;
+        const [r, g, b] = rgb.map((v) => {
+            const s = Math.max(0, Math.min(255, v)) / 255;
+            return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    }
+
+    function detectHostTheme(panel) {
+        try {
+            if (typeof globalThis.getComputedStyle === 'function') {
+                const target = document.body || panel;
+                const style = globalThis.getComputedStyle(target);
+                const textLum = relativeLuminance(parseCssRgb(style?.color));
+                if (textLum !== null) {
+                    return textLum < 0.42 ? 'light' : 'dark';
+                }
+                const bgLum = relativeLuminance(parseCssRgb(style?.backgroundColor));
+                if (bgLum !== null) {
+                    return bgLum > 0.5 ? 'light' : 'dark';
+                }
+            }
+        } catch { /* ignore computed style errors in headless/sandbox environments */ }
+        try {
+            if (globalThis.matchMedia?.('(prefers-color-scheme: light)')?.matches) {
+                return 'light';
+            }
+        } catch { /* ignore matchMedia errors */ }
+        return 'dark';
+    }
+
+    function createThemeIconSvg(mode) {
+        const svg = document.createElementNS(SVG_NS, 'svg');
+        svg.setAttribute('viewBox', '0 0 20 20');
+        svg.setAttribute('class', 'ais-mb-theme-icon');
+        svg.setAttribute('aria-hidden', 'true');
+        svg.setAttribute('fill', 'none');
+        svg.setAttribute('stroke', 'currentColor');
+        svg.setAttribute('stroke-width', '1.7');
+        svg.setAttribute('stroke-linecap', 'round');
+        svg.setAttribute('stroke-linejoin', 'round');
+        const specs =
+            mode === 'light'
+                ? [
+                    ['circle', { cx: '10', cy: '10', r: '3.4' }],
+                    ['path', { d: 'M10 2.5V4.2M10 15.8V17.5M2.5 10H4.2M15.8 10H17.5M4.7 4.7L5.9 5.9M14.1 14.1L15.3 15.3M15.3 4.7L14.1 5.9M5.9 14.1L4.7 15.3' }],
+                ]
+                : mode === 'dark'
+                    ? [['path', { d: 'M15.6 12.6A6.2 6.2 0 0 1 7.4 4.4A6.5 6.5 0 1 0 15.6 12.6Z' }]]
+                    : [
+                        ['circle', { cx: '10', cy: '10', r: '6.6' }],
+                        ['path', { d: 'M10 3.4A6.6 6.6 0 0 1 10 16.6Z', fill: 'currentColor', stroke: 'none' }],
+                    ];
+        for (const [tag, attrs] of specs) {
+            const el = document.createElementNS(SVG_NS, tag);
+            for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+            svg.append(el);
+        }
+        return svg;
+    }
+
     function createBrandMarkSvg() {
         const svg = document.createElementNS(SVG_NS, 'svg');
         svg.setAttribute('viewBox', '0 0 48 48');
         svg.setAttribute('class', 'ais-mb-mark');
         svg.setAttribute('aria-hidden', 'true');
         const specs = [
-            ['polygon', { points: '14,4 34,4 44,14 44,34 34,44 14,44 4,34 4,14', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', opacity: '0.7' }],
-            ['path', { d: 'M24 39V22 M24 27L14 19V13 M24 27L34 19V13', fill: 'none', stroke: 'currentColor', 'stroke-width': '2.2', 'stroke-linecap': 'square' }],
-            ['path', { d: 'M24 22V11', fill: 'none', stroke: '#B39ACB', 'stroke-width': '2.4', 'stroke-linecap': 'square' }],
-            ['polygon', { points: '24,18 28,22 24,26 20,22', fill: '#74518F', stroke: '#B39ACB', 'stroke-width': '1.6' }],
-            ['circle', { cx: '24', cy: '10', r: '2.6', fill: '#B39ACB' }],
-            ['circle', { cx: '14', cy: '12', r: '2.2', fill: 'currentColor' }],
-            ['circle', { cx: '34', cy: '12', r: '2.2', fill: 'currentColor' }],
+            ['rect', { x: '2', y: '2', width: '44', height: '44', rx: '12', fill: 'var(--ais-primary, #0B57D0)' }],
+            ['circle', { cx: '24', cy: '24', r: '13.5', fill: 'none', stroke: 'var(--ais-on-primary, #FFFFFF)', 'stroke-width': '1.8', opacity: '0.35' }],
+            ['path', { d: 'M24 12 C24.6 18.8 29.2 23.4 36 24 C29.2 24.6 24.6 29.2 24 36 C23.4 29.2 18.8 24.6 12 24 C18.8 23.4 23.4 18.8 24 12 Z', fill: 'var(--ais-on-primary, #FFFFFF)' }],
+            ['circle', { cx: '34.5', cy: '13.5', r: '2.6', fill: 'var(--ais-on-primary, #FFFFFF)', opacity: '0.88' }],
         ];
         for (const [tag, attrs] of specs) {
             const el = document.createElementNS(SVG_NS, tag);
@@ -168,14 +249,16 @@
 
     function createChevronSvg() {
         const svg = document.createElementNS(SVG_NS, 'svg');
-        svg.setAttribute('viewBox', '0 0 16 16');
+        svg.setAttribute('viewBox', '0 0 20 20');
         svg.setAttribute('class', 'ais-mb-chevron');
         svg.setAttribute('aria-hidden', 'true');
         const poly = document.createElementNS(SVG_NS, 'polyline');
-        poly.setAttribute('points', '3.5,6 8,10.5 12.5,6');
+        poly.setAttribute('points', '5,7.8 10,12.8 15,7.8');
         poly.setAttribute('fill', 'none');
         poly.setAttribute('stroke', 'currentColor');
-        poly.setAttribute('stroke-width', '1.6');
+        poly.setAttribute('stroke-width', '1.8');
+        poly.setAttribute('stroke-linecap', 'round');
+        poly.setAttribute('stroke-linejoin', 'round');
         svg.append(poly);
         return svg;
     }
@@ -320,8 +403,8 @@
             || (typeof meta?.os_label === 'string' && meta.os_label.trim())
             || '本机';
         return meta?.is_termux && !platform.toLowerCase().includes('termux')
-            ? `服务端托管 · ${platform} (Termux)`
-            : `服务端托管 · ${platform}`;
+            ? `插件模式 · ${platform} (Termux)`
+            : `插件模式 · ${platform}`;
     }
 
     function isManagedServiceActive(meta) {
@@ -346,49 +429,49 @@
 
         if (!engineInstalled) {
             return {
-                text: '服务端插件已加载，但尚未安装核心引擎。请点击「打开完整控制台」一键下载引擎。',
+                text: '插件已就绪，首次使用请点「打开管理界面」一键安装运行组件。',
                 tone: 'warn',
-                badge: '缺引擎',
+                badge: '待安装',
             };
         }
         if (sleeping) {
             return {
-                text: '服务端核心已进入省电休眠，下次请求将自动按需唤醒（也可手动点击「启动服务」）。',
+                text: '后台服务已省电休眠，下次发消息时会自动唤醒（也可手动点「启动服务」）。',
                 tone: 'brand',
-                badge: '休眠待唤醒',
+                badge: '休眠中',
             };
         }
         if (state === 'reauth_required' || accountState === 'expired') {
             return {
-                text: '服务端账户登录已失效，请点击「打开完整控制台」重新导入账户凭据。',
+                text: 'Google 账号登录已过期，请点「打开管理界面」重新导入 Cookie。',
                 tone: 'error',
                 badge: '需重登',
             };
         }
         if (state === 'failed' || state === 'fatal_error') {
             return {
-                text: '服务端核心运行异常或启动失败，请点击「打开完整控制台」检查诊断。',
+                text: '服务启动失败或异常，请点「打开管理界面」查看原因。',
                 tone: 'error',
                 badge: '故障',
             };
         }
         if (state === 'starting') {
             return {
-                text: '服务端核心正在启动…',
+                text: '服务正在启动…',
                 tone: 'warn',
                 badge: '启动中',
             };
         }
         if (state === 'stopping') {
             return {
-                text: '服务端核心正在停止…',
+                text: '服务正在停止…',
                 tone: 'warn',
                 badge: '停止中',
             };
         }
         if (state === 'network_recovering' || state === 'runtime_recovering') {
             return {
-                text: state === 'network_recovering' ? '服务端核心网络恢复中…' : '服务端核心运行时恢复中…',
+                text: state === 'network_recovering' ? '网络变化，正在自动重连…' : '服务正在自动恢复…',
                 tone: 'warn',
                 badge: '恢复中',
             };
@@ -396,77 +479,77 @@
         if (state === 'stopped' || state === 'not_started') {
             return {
                 text: gatewayListening
-                    ? '服务端核心已停止。点击「启动服务」启动，或在对话时自动按需唤醒。'
-                    : '服务端核心已停止，且本地网关端口 ' + pluginPort + ' 未监听。请打开完整控制台检查端口设置。',
+                    ? '服务已停止。点击「启动服务」即可启动，或在聊天时自动唤醒。'
+                    : '服务已停止，且本地端口 ' + pluginPort + ' 被占用。请打开管理界面更换端口。',
                 tone: gatewayListening ? 'idle' : 'warn',
                 badge: '已停止',
             };
         }
         if (!gatewayListening) {
             return {
-                text: '服务端核心已运行，但本地网关端口 ' + pluginPort + ' 未监听，请点击「打开完整控制台」切换可用端口。',
+                text: '本地端口 ' + pluginPort + ' 被占用，请点「打开管理界面」更换端口。',
                 tone: 'warn',
                 badge: '端口异常',
             };
         }
         if (onlineModels > 0) {
             return {
-                text: `服务端托管运行中（共 ${onlineModels} 个可用模型）。`,
+                text: `服务运行中（共 ${onlineModels} 个可用模型）。`,
                 tone: 'ok',
                 badge: `运行中 / ${onlineModels} 模型`,
             };
         }
         if (accountState === 'online_ready') {
             return {
-                text: '服务端托管运行中（当前可见模型数为 0，请在完整控制台检查模型显示设置）。',
+                text: '服务运行中（当前没有勾选显示的模型，请在管理界面开启）。',
                 tone: 'warn',
                 badge: '运行中 / 0 模型',
             };
         }
         if (accountState === 'verifying') {
             return {
-                text: '服务端托管运行中，正在验证 Google 账户…',
+                text: '服务运行中，正在检查 Google 账号…',
                 tone: 'warn',
-                badge: '验证中',
+                badge: '检查中',
             };
         }
         if (accountState === 'restricted') {
             return {
-                text: '服务端托管运行中，账户被 AI Studio 限制访问。',
+                text: '服务运行中，当前 Google 账号被 AI Studio 限制访问。',
                 tone: 'error',
                 badge: '受限',
             };
         }
         if (accountState === 'rate_limited') {
             return {
-                text: '服务端托管运行中，当前账户触发上游临时限流（429），请稍后重试。',
+                text: '服务运行中，当前账号请求过于频繁，请稍后再试。',
                 tone: 'warn',
                 badge: '限流',
             };
         }
         if (accountState === 'network_error') {
             return {
-                text: '服务端托管运行中，在线验证网络异常，请在完整控制台检查网络或代理设置。',
+                text: '服务运行中，网络异常，请在管理界面检查代理设置。',
                 tone: 'warn',
                 badge: '网络异常',
             };
         }
         if (accountState === 'runtime_error') {
             return {
-                text: '服务端托管核心运行时异常，请点击「打开完整控制台」检查诊断。',
+                text: '后台服务运行异常，请点「打开管理界面」查看原因。',
                 tone: 'error',
                 badge: '故障',
             };
         }
         if (accountState === 'mock_ready') {
             return {
-                text: '服务端托管运行中（离线测试会话已就绪）。',
+                text: '服务运行中（离线测试模式已就绪）。',
                 tone: 'ok',
                 badge: '运行中',
             };
         }
         return {
-            text: '服务端托管运行中，尚未连接在线账户。请点击「打开完整控制台」导入账户。',
+            text: '服务运行中，还没有添加 Google 账号，请点「打开管理界面」导入。',
             tone: 'brand',
             badge: '运行中',
         };
@@ -492,6 +575,68 @@
         sumRight.append(createChevronSvg());
 
         const body = make('div', '', panel, 'ais-mb-body');
+
+        const themeBar = make('div', '', panel, 'ais-mb-theme-bar');
+        make('span', '外观主题', themeBar, 'ais-mb-theme-caption');
+        const themeSeg = make('div', '', themeBar, 'ais-mb-theme-seg');
+        themeSeg.setAttribute('role', 'group');
+        themeSeg.setAttribute('aria-label', '外观主题切换');
+
+        const themeDefs = [
+            { value: 'light', label: '浅色', title: '浅色模式' },
+            { value: 'dark', label: '深色', title: '深色模式' },
+            { value: 'system', label: '自动', title: '跟随当前酒馆深浅主题' },
+        ];
+        const themeButtons = new Map();
+
+        function applyPanelTheme(pref, persist = false) {
+            const normalized = pref === 'light' || pref === 'dark' ? pref : 'system';
+            if (persist) saveThemePreference(normalized);
+            const resolved = normalized === 'system' ? detectHostTheme(panel) : normalized;
+            panel.dataset.theme = normalized;
+            panel.dataset.resolvedTheme = resolved;
+            for (const [val, btn] of themeButtons.entries()) {
+                btn.setAttribute('aria-pressed', val === normalized ? 'true' : 'false');
+            }
+        }
+
+        for (const def of themeDefs) {
+            const btn = make('button', '', themeSeg, 'ais-mb-theme-btn');
+            btn.type = 'button';
+            btn.setAttribute('title', def.title);
+            btn.setAttribute('aria-pressed', 'false');
+            btn.append(createThemeIconSvg(def.value));
+            make('span', def.label, btn);
+            btn.addEventListener('click', () => applyPanelTheme(def.value, true));
+            themeButtons.set(def.value, btn);
+        }
+
+        applyPanelTheme(readThemePreference(), false);
+
+        if (typeof globalThis.addEventListener === 'function') {
+            globalThis.addEventListener('storage', (ev) => {
+                if (ev?.key !== THEME_STORAGE_KEY) return;
+                applyPanelTheme(ev.newValue || 'system', false);
+            });
+        }
+        try {
+            const mq = globalThis.matchMedia?.('(prefers-color-scheme: light)');
+            mq?.addEventListener?.('change', () => {
+                if (panel.dataset.theme === 'system') applyPanelTheme('system', false);
+            });
+        } catch { /* ignore matchMedia errors */ }
+        try {
+            if (typeof globalThis.MutationObserver === 'function' && document.body) {
+                const observer = new globalThis.MutationObserver(() => {
+                    if (panel.dataset.theme === 'system') applyPanelTheme('system', false);
+                });
+                observer.observe(document.body, { attributes: true, attributeFilter: ['class', 'style'] });
+                if (document.documentElement) {
+                    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style'] });
+                }
+            }
+        } catch { /* ignore observer errors */ }
+
         let cleanupCurrentMode = null;
 
         function resetBody() {
@@ -521,9 +666,9 @@
                 const copied = await copyTextToClipboard(currentApiURL(getPort()));
                 if (isDisposed && isDisposed()) return;
                 if (copied) {
-                    setStatus('端点已复制', 'ok', undefined, true);
+                    setStatus('接口地址已复制', 'ok', undefined, true);
                 } else {
-                    setStatus('可手动复制上面显示的端点', 'warn');
+                    setStatus('请手动复制上面显示的接口地址', 'warn');
                 }
             });
         }
@@ -612,11 +757,11 @@
             });
 
             const actions = make('div', '', body, 'ais-mb-actions');
-            const check = make('button', '检测服务', actions, 'ais-mb-btn--primary');
+            const check = make('button', '刷新状态', actions, 'ais-mb-btn--primary');
             check.type = 'button';
-            const configure = make('button', '配置本地连接', actions);
+            const configure = make('button', '一键填入连接', actions);
             configure.type = 'button';
-            const copy = make('button', '复制端点', actions);
+            const copy = make('button', '复制地址', actions);
             copy.type = 'button';
             const open = make('a', '打开伴侣程序', actions, 'ais-mb-btn');
             open.href = 'ais-companion://open';
@@ -630,7 +775,7 @@
 
             make(
                 'p',
-                '配置当前 ST 的本地 Custom 连接后，在 API 连接面板粘贴伴侣配对密钥并刷新模型。若在伴侣中修改了端口，请在此同步后重新配置。',
+                '先点「一键填入连接」，再去酒馆 API 连接栏粘贴伴侣里的密钥并刷新模型。若在伴侣中修改过端口，请先在此应用新端口。',
                 body,
                 'ais-mb-hint'
             );
@@ -754,7 +899,7 @@
             const codeEl = make('code', currentApiURL(pluginPort), endpointBox, 'ais-mb-code');
 
             const actions = make('div', '', body, 'ais-mb-actions');
-            const openConsole = make('a', '打开完整控制台', actions, 'ais-mb-btn ais-mb-btn--primary');
+            const openConsole = make('a', '打开管理界面', actions, 'ais-mb-btn ais-mb-btn--primary');
             openConsole.href = resolvePluginUiPath(latestMeta);
             openConsole.target = '_blank';
             openConsole.rel = 'noopener noreferrer';
@@ -762,21 +907,21 @@
             const toggleService = make('button', '启动服务', actions);
             toggleService.type = 'button';
 
-            const check = make('button', '检测服务', actions);
+            const check = make('button', '刷新状态', actions);
             check.type = 'button';
 
-            const configure = make('button', '配置本地连接', actions);
+            const configure = make('button', '一键填入连接', actions);
             configure.type = 'button';
 
-            const copyKey = make('button', '复制配对密钥', actions);
+            const copyKey = make('button', '复制密钥', actions);
             copyKey.type = 'button';
 
-            const copyEndpoint = make('button', '复制端点', actions);
+            const copyEndpoint = make('button', '复制地址', actions);
             copyEndpoint.type = 'button';
 
             make(
                 'p',
-                '当前由 SillyTavern 服务端插件托管运行，支持局域网与移动端远程访问。配置本地连接后，请点击「复制配对密钥」并前往 API 连接面板粘贴。',
+                '已接入服务端插件，手机和局域网设备也能直接使用。先点「一键填入连接」，再「复制密钥」去酒馆 API 连接栏粘贴即可。',
                 body,
                 'ais-mb-hint'
             );
@@ -861,10 +1006,10 @@
                         if (rpcRes.status === 403 || rpcRes.error_code === 'forbidden') {
                             setStatus('当前账号无权执行此操作或 CSRF 令牌已过期（HTTP 403），请刷新页面后重试。', 'error', '无权限', true);
                         } else if (rpcRes.error_code === 'engine_not_installed') {
-                            setStatus('尚未安装核心引擎。请点击「打开完整控制台」一键下载引擎后再启动服务。', 'warn', '缺引擎', true);
+                            setStatus('尚未安装运行组件。请点击「打开管理界面」一键下载安装后再启动服务。', 'warn', '待安装', true);
                         } else {
                             setStatus(
-                                rpcRes.error || (stopping ? '停止服务失败。' : '启动服务失败，请打开完整控制台查看诊断。'),
+                                rpcRes.error || (stopping ? '停止服务失败。' : '启动服务失败，请打开管理界面查看诊断。'),
                                 'error',
                                 '异常',
                                 true
@@ -900,9 +1045,9 @@
                     const copied = await copyTextToClipboard(rpcRes.result.key);
                     if (disposed) return;
                     if (copied) {
-                        setStatus('配对密钥已复制到剪贴板，请前往 API 连接面板粘贴。', 'ok', undefined, true);
+                        setStatus('连接密钥已复制到剪贴板，请前往酒馆 API 连接栏粘贴。', 'ok', undefined, true);
                     } else {
-                        setStatus('浏览器限制了剪贴板写入。请点击「打开完整控制台」并在控制台内复制配对密钥。', 'warn', undefined, true);
+                        setStatus('浏览器限制了剪贴板写入，请点「打开管理界面」在页面中手动复制密钥。', 'warn', undefined, true);
                     }
                 } finally {
                     if (!disposed) {

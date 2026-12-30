@@ -682,6 +682,21 @@ class WebViewHostBridge {
     return this.hostKind === 'st-server-plugin';
   }
 
+  syncNativeTheme(resolved: 'dark' | 'light', preference: 'system' | 'dark' | 'light'): void {
+    if (!this.isNative || !window.chrome?.webview) return;
+    try {
+      window.chrome.webview.postMessage(
+        JSON.stringify({
+          id: 'theme_sync',
+          action: 'ui.theme_changed',
+          params: { resolved, preference },
+        })
+      );
+    } catch {
+      /* ignore native bridge errors during unload */
+    }
+  }
+
   private emitToListeners(evt: ControlEventMessage): void {
     for (const fn of this.listeners) {
       try {

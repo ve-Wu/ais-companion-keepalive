@@ -7,7 +7,6 @@ import type {
   RequestHistoryEntry,
   UpdateStatusSnapshot,
 } from '../bridge/types';
-import { BionicGlyph } from '../components/BionicGlyph';
 import { IconDownload, IconFolder, IconRefresh, IconTrash } from '../components/Icons';
 import {
   MechanicalSwitch,
@@ -25,7 +24,6 @@ interface DiagnosticsPageProps {
   health: HealthSnapshot | null;
   history: RequestHistoryEntry[];
   updateStatus: UpdateStatusSnapshot | null;
-  gleamKey: number;
   onRefreshDiagnostics: (probeNetwork: boolean) => Promise<void>;
   onRefreshHistory: () => Promise<void>;
   onUpdateStatusChange: (next: UpdateStatusSnapshot | null) => void;
@@ -38,7 +36,6 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({
   health,
   history,
   updateStatus,
-  gleamKey,
   onRefreshDiagnostics,
   onRefreshHistory,
   onUpdateStatusChange,
@@ -74,7 +71,7 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({
     await onRefreshDiagnostics(probeNetwork);
     setBusy(false);
     onGleam();
-    onNotify('6 层健康检查与遥测快照已更新。', 'ok');
+    onNotify('运行状态已刷新。', 'ok');
   };
 
   const handleExport = async () => {
@@ -85,11 +82,11 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({
       setSavedPath(res.result.path);
       onGleam();
       onNotify(
-        supportsOpenDir ? `已导出脱敏诊断报告：${res.result.path}` : res.result.path,
+        supportsOpenDir ? `排障报告已导出至：${res.result.path}` : res.result.path,
         'ok'
       );
     } else {
-      onNotify(res.error || '导出诊断报告失败。', 'error');
+      onNotify(res.error || '导出排障报告失败。', 'error');
     }
   };
 
@@ -97,7 +94,7 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({
     const res = await host.clearHistory();
     if (res.ok) {
       await onRefreshHistory();
-      onNotify('已清空内存请求历史记录。', 'brand');
+      onNotify('已清空对话记录。', 'brand');
     }
   };
 
@@ -113,7 +110,7 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({
 
   const handleCheckUpdate = async () => {
     if (!isRunningLike) {
-      onNotify('请先启动本地服务后经统一代理检查更新。', 'error');
+      onNotify('请先在「首页」启动服务后再检查更新。', 'error');
       return;
     }
     setBusy(true);
@@ -125,19 +122,26 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({
       if (res.result.info?.update_available) {
         onNotify(`发现新版本 ${res.result.info.latest_version}。`, 'ok');
       } else {
-        onNotify(`当前已是最新 ${updateChannel === 'prerelease' ? '测试版' : '稳定版'}（v${data.version}）。`, 'ok');
+        onNotify(
+          `当前已是最新${updateChannel === 'prerelease' ? '测试版' : '稳定版'}（v${data.version}）。`,
+          'ok'
+        );
       }
     } else {
-      onNotify(res.error || '检查更新失败，请确认网络或代理状态。', 'error');
+      onNotify(res.error || '检查更新失败，请确认网络正常。', 'error');
     }
   };
 
   const handleSaveUpdatePrefs = async (nextChan: string, nextAuto: boolean) => {
     setUpdateChannel(nextChan);
     setAutoCheck(nextAuto);
-    const res = await host.configureUpdates(nextChan, nextAuto, data.appSettings.updateCheckIntervalHours || 24);
+    const res = await host.configureUpdates(
+      nextChan,
+      nextAuto,
+      data.appSettings.updateCheckIntervalHours || 24
+    );
     if (res.ok) {
-      onNotify('更新通道偏好已保存。', 'ok');
+      onNotify('更新偏好已保存。', 'ok');
     }
   };
 
@@ -150,9 +154,9 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({
     if (res.ok && res.result) {
       onUpdateStatusChange(res.result);
       onGleam();
-      onNotify('已启动更新包后台下载与 SHA-256 校验。', 'brand');
+      onNotify('已开始后台下载更新包。', 'brand');
     } else {
-      onNotify(res.error || '启动更新下载失败。', 'error');
+      onNotify(res.error || '下载更新失败。', 'error');
     }
   };
 
@@ -164,13 +168,13 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({
     }
   };
 
-  const layers: { key: string; name: string; val: string }[] = [
-    { key: 'L1', name: '本地环回监听', val: effectiveHealth?.local_listener || (isRunningLike ? 'ok' : 'stopped') },
-    { key: 'L2', name: 'Go 核心引擎', val: effectiveHealth?.go_core || (isRunningLike ? 'ok' : 'stopped') },
-    { key: 'L3', name: '私有控制通道', val: effectiveHealth?.control_channel || (isRunningLike ? 'ok' : 'stopped') },
-    { key: 'L4', name: '上游网络层', val: effectiveHealth?.upstream_network || 'idle' },
-    { key: 'L5', name: '活动账户认证', val: effectiveHealth?.active_account_auth || diag.account_state || 'empty' },
-    { key: 'L6', name: '生成运行时', val: effectiveHealth?.generation_runtime || 'idle' },
+  const layers: { key: string; name: string; hint: string; val: string }[] = [
+    { key: '1', name: '本地接口', hint: '接收酒馆请求的本地端口', val: effectiveHealth?.local_listener || (isRunningLike ? 'ok' : 'stopped') },
+    { key: '2', name: '核心服务', hint: '本地主程序运行状态', val: effectiveHealth?.go_core || (isRunningLike ? 'ok' : 'stopped') },
+    { key: '3', name: '内部通信', hint: '界面与后台的控制连接', val: effectiveHealth?.control_channel || (isRunningLike ? 'ok' : 'stopped') },
+    { key: '4', name: '外部网络', hint: '连接 Google 的网络通道', val: effectiveHealth?.upstream_network || 'idle' },
+    { key: '5', name: '账号登录', hint: '当前 Google 账号状态', val: effectiveHealth?.active_account_auth || diag.account_state || 'empty' },
+    { key: '6', name: '对话引擎', hint: '模型对话与回复状态', val: effectiveHealth?.generation_runtime || 'idle' },
   ];
 
   const env = diag.account_environment;
@@ -180,53 +184,41 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({
   return (
     <div>
       <header className="mb-masthead">
-        <div className="mb-masthead-copy">
-          <div className="mb-eyebrow">
-            <span>05</span>
-            <span className="mb-eyebrow-sep">//</span>
-            <span>节律断层</span>
-            <span className="mb-eyebrow-sep">·</span>
-            <span className="mb-eyebrow-sub">
-              {supportsAppUpdater ? '6 层零探活健康 · 请求遥测 · 安全更新' : '6 层零探活健康 · 请求遥测 · 脱敏导出'}
-            </span>
-          </div>
-          <h1 className="mb-page-title">{supportsAppUpdater ? '健康诊断与安全更新' : '健康诊断与遥测'}</h1>
-          <p className="mb-page-subtitle">
-            脱敏诊断绝不包含 Cookie、配对密钥、代理密码或对话正文。健康检查绝不向 Google 发送任何模型生成请求。
-          </p>
-          <div className="mb-masthead-actions">
-            <button
-              type="button"
-              className="mb-btn mb-btn--primary"
-              disabled={busy}
-              onClick={() => void handleExport()}
-            >
-              <IconDownload size={14} />
-              <span>导出诊断报告</span>
-            </button>
-            <button
-              type="button"
-              className="mb-btn"
-              disabled={busy}
-              onClick={() => void handleHealthRefresh()}
-            >
-              <IconRefresh size={14} />
-              <span>刷新诊断</span>
-            </button>
-            {supportsOpenDir && (
-              <button
-                type="button"
-                className="mb-btn mb-btn--ghost"
-                onClick={() => void host.openDiagnosticsFolder()}
-              >
-                <IconFolder size={14} />
-                <span>打开报告目录</span>
-              </button>
-            )}
-          </div>
+        <div className="mb-masthead-top">
+          <h1 className="mb-page-title">{supportsAppUpdater ? '诊断与更新' : '运行诊断'}</h1>
         </div>
-        <div className="mb-masthead-glyph">
-          <BionicGlyph id="diagnostics" size={96} gleamKey={gleamKey} />
+        <p className="mb-page-subtitle">
+          查看各项运行状态与近期对话统计；导出的排障报告已自动隐藏密码、Cookie 和聊天内容。
+        </p>
+        <div className="mb-masthead-actions">
+          <button
+            type="button"
+            className="mb-btn mb-btn--primary"
+            disabled={busy}
+            onClick={() => void handleExport()}
+          >
+            <IconDownload size={15} />
+            <span>导出排障报告</span>
+          </button>
+          <button
+            type="button"
+            className="mb-btn"
+            disabled={busy}
+            onClick={() => void handleHealthRefresh()}
+          >
+            <IconRefresh size={15} />
+            <span>重新检查</span>
+          </button>
+          {supportsOpenDir && (
+            <button
+              type="button"
+              className="mb-btn mb-btn--ghost"
+              onClick={() => void host.openDiagnosticsFolder()}
+            >
+              <IconFolder size={15} />
+              <span>打开文件夹</span>
+            </button>
+          )}
         </div>
       </header>
 
@@ -236,7 +228,7 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({
             <div>
               {supportsOpenDir ? (
                 <>
-                  脱敏诊断报告已保存至：<span className="mb-mono">{savedPath}</span>
+                  排障报告已保存至：<span className="mb-mono">{savedPath}</span>
                 </>
               ) : (
                 <span>{savedPath}</span>
@@ -248,25 +240,24 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({
                 className="mb-btn mb-btn--ghost mb-btn--sm"
                 onClick={() => void host.openDiagnosticsFolder()}
               >
-                定位目录
+                打开所在位置
               </button>
             )}
           </div>
         </section>
       )}
 
-      {/* 05.A 6-Layer Health Matrix */}
+      {/* Health Status Cards */}
       <section className="mb-section">
         <div className="mb-section-head">
-          <div className="mb-section-title-group">
-            <span className="mb-section-code">05.A</span>
-            <h2 className="mb-section-title">6 层零探活健康矩阵</h2>
-          </div>
+          <h2 className="mb-section-title">各模块运行状态</h2>
           <div className="mb-row">
-            <span className="mb-muted" style={{ fontSize: 12 }}>探测上游连通性</span>
+            <span className="mb-muted" style={{ fontSize: 12.5 }}>
+              同时测试网络连接
+            </span>
             <MechanicalSwitch
               checked={probeNetwork}
-              label="健康检查时包含上游网络探测"
+              label="检查时同时测试网络连接"
               onChange={setProbeNetwork}
             />
           </div>
@@ -278,64 +269,71 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({
             return (
               <div key={layer.key} className="mb-cell">
                 <div className="mb-row-between" style={{ marginBottom: 6 }}>
-                  <span className="mb-section-code">{layer.key}</span>
+                  <div style={{ fontWeight: 500, fontSize: 14.5 }}>{layer.name}</div>
                   <StatusBadge label={m.label} tone={m.tone} />
                 </div>
-                <div style={{ fontWeight: 500, fontSize: 13.5 }}>{layer.name}</div>
-                <div className="mb-mono mb-muted" style={{ fontSize: 11, marginTop: 3 }}>
-                  {layer.val}
+                <div className="mb-muted" style={{ fontSize: 12 }}>
+                  {layer.hint}
                 </div>
               </div>
             );
           })}
         </div>
 
-        {/* Runtime & 0.5.5 Environment Telemetry */}
+        {/* Runtime Summary */}
         <div className="mb-grid-4" style={{ marginTop: 14 }}>
           <div className="mb-metric">
-            <div className="mb-metric-label">核心 / ABI</div>
-            <div className="mb-metric-value">{diag.core_version || '待启动'}</div>
-            <div className="mb-metric-sub">{diag.abi || 'amd64'} · {diag.spidermonkey || 'SpiderMonkey'}</div>
-          </div>
-          <div className="mb-metric">
-            <div className="mb-metric-label">出口环境</div>
-            <div className="mb-metric-value">{env?.timezone || '未探测'}</div>
+            <div className="mb-metric-label">程序版本</div>
+            <div className="mb-metric-value">v{data.version}</div>
             <div className="mb-metric-sub">
-              {env?.locale ? `${env.locale} · ${envSourceLabel(env.timezone_source)}` : '无出口环境快照'}
+              {diag.core_version ? diag.core_version.split('/')[0].trim() : '待启动'} · {diag.abi || '64位'}
             </div>
           </div>
           <div className="mb-metric">
-            <div className="mb-metric-label">请求计数</div>
+            <div className="mb-metric-label">网络地区</div>
+            <div className="mb-metric-value">{env?.timezone || '待检测'}</div>
+            <div className="mb-metric-sub">
+              {env?.locale ? `${env.locale} · ${envSourceLabel(env.timezone_source)}` : '登录后自动识别'}
+            </div>
+          </div>
+          <div className="mb-metric">
+            <div className="mb-metric-label">对话统计</div>
             <div className="mb-metric-value">
               {diag.successful ?? 0} / {diag.failed ?? 0} / {diag.cancelled ?? 0}
             </div>
             <div className="mb-metric-sub">成功 / 失败 / 已取消</div>
           </div>
           <div className="mb-metric">
-            <div className="mb-metric-label">核心内存 / 协程</div>
+            <div className="mb-metric-label">内存占用</div>
             <div className="mb-metric-value">{heapBytes ? formatBytes(heapBytes) : '—'}</div>
             <div className="mb-metric-sub">
-              Goroutines {goroutines ?? '—'} · 回收 {diag.cleanup || '待启动'}
+              后台任务 {goroutines ?? '—'} 个
             </div>
           </div>
         </div>
       </section>
 
-      {/* 05.B Request History & Retry Telemetry */}
+      {/* Request History */}
       <section className="mb-section">
         <div className="mb-section-head">
-          <div className="mb-section-title-group">
-            <span className="mb-section-code">05.B</span>
-            <h2 className="mb-section-title">最近请求遥测（仅元数据，上限 100 条）</h2>
-          </div>
+          <h2 className="mb-section-title">近期对话记录</h2>
           <div className="mb-row">
-            <button type="button" className="mb-btn mb-btn--ghost mb-btn--sm" onClick={() => void onRefreshHistory()}>
-              <IconRefresh size={12} />
+            <span className="mb-section-note">仅记录耗时与用量，不保存聊天内容</span>
+            <button
+              type="button"
+              className="mb-btn mb-btn--ghost mb-btn--sm"
+              onClick={() => void onRefreshHistory()}
+            >
+              <IconRefresh size={13} />
               <span>刷新</span>
             </button>
             {history.length > 0 && (
-              <button type="button" className="mb-btn mb-btn--ghost mb-btn--sm" onClick={() => void handleClearHistory()}>
-                <IconTrash size={12} />
+              <button
+                type="button"
+                className="mb-btn mb-btn--ghost mb-btn--sm"
+                onClick={() => void handleClearHistory()}
+              >
+                <IconTrash size={13} />
                 <span>清空</span>
               </button>
             )}
@@ -343,21 +341,23 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({
         </div>
 
         {history.length === 0 ? (
-          <div className="mb-empty" style={{ padding: '22px 16px' }}>
-            <div>尚无请求遥测记录</div>
-            <div style={{ fontSize: 12 }}>在酒馆发起对话请求后，这里会记录耗时、Token 用量与重试分类，绝不留存任何文本内容。</div>
+          <div className="mb-empty" style={{ padding: '26px 18px' }}>
+            <div style={{ color: 'var(--mb-ink-primary)', fontWeight: 500 }}>还没有对话记录</div>
+            <div style={{ fontSize: 12.5 }}>
+              在酒馆发送消息后，这里会显示每次响应速度与字数用量，绝不保存你的聊天内容。
+            </div>
           </div>
         ) : (
           <div className="mb-table-wrap">
             <table className="mb-table">
               <thead>
                 <tr>
-                  <th>时刻</th>
+                  <th>时间</th>
                   <th>模型</th>
                   <th>结果</th>
                   <th>首字 / 总耗时</th>
                   <th>Token 用量</th>
-                  <th>重试遥测</th>
+                  <th>连接情况</th>
                 </tr>
               </thead>
               <tbody>
@@ -373,14 +373,14 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({
                           <button
                             type="button"
                             className="mb-btn mb-btn--danger mb-btn--sm"
-                            style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                            style={{ height: 26, padding: '0 10px', fontSize: 11.5 }}
                             onClick={() => void handleExplainError(item.error_code!)}
                           >
-                            {item.error_code}
+                            查看原因
                           </button>
                         ) : (
                           <StatusBadge
-                            label={ok ? item.finish_reason || 'completed' : cancelled ? 'cancelled' : item.status}
+                            label={ok ? '成功' : cancelled ? '已取消' : '失败'}
                             tone={ok ? 'ok' : cancelled ? 'warn' : 'error'}
                           />
                         )}
@@ -389,12 +389,10 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({
                         {item.first_byte_ms}ms / {formatDurationMs(item.total_ms)}
                       </td>
                       <td className="mb-mono mb-muted">
-                        {item.total_tokens ? `${item.prompt_tokens ?? 0}+${item.completion_tokens ?? 0}` : '—'}
+                        {item.total_tokens ? `${item.prompt_tokens ?? 0} + ${item.completion_tokens ?? 0}` : '—'}
                       </td>
-                      <td className="mb-mono mb-muted">
-                        {item.retried
-                          ? `${item.attempts ?? 1}次 · ${item.recovery_outcome || item.raw_error_category || 'retried'}`
-                          : '1次直通'}
+                      <td className="mb-muted">
+                        {item.retried ? `自动重试 ${item.attempts ?? 1} 次` : '一次成功'}
                       </td>
                     </tr>
                   );
@@ -405,14 +403,11 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({
         )}
       </section>
 
-      {/* 05.C In-App Safe Updates (Windows Desktop Only) */}
+      {/* In-App Safe Updates (Desktop Only) */}
       {supportsAppUpdater && (
         <section className="mb-section">
           <div className="mb-section-head">
-            <div className="mb-section-title-group">
-              <span className="mb-section-code">05.C</span>
-              <h2 className="mb-section-title">应用内版本检测与安全更新</h2>
-            </div>
+            <h2 className="mb-section-title">版本更新</h2>
             <div className="mb-row">
               <div className="mb-segment" role="group" aria-label="更新通道">
                 <button
@@ -429,7 +424,7 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({
                   aria-pressed={updateChannel === 'prerelease'}
                   onClick={() => void handleSaveUpdatePrefs('prerelease', autoCheck)}
                 >
-                  预发布测试版
+                  尝鲜测试版
                 </button>
               </div>
               <button
@@ -438,7 +433,7 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({
                 disabled={!isRunningLike || busy}
                 onClick={() => void handleCheckUpdate()}
               >
-                <IconRefresh size={13} />
+                <IconRefresh size={14} />
                 <span>检查更新</span>
               </button>
             </div>
@@ -447,7 +442,9 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({
           <div className="mb-control-bench">
             <div className="mb-bench-left">
               <div className="mb-bench-title-row">
-                <span className="mb-mono" style={{ fontWeight: 600 }}>v{data.version}</span>
+                <span className="mb-mono" style={{ fontWeight: 600 }}>
+                  v{data.version}
+                </span>
                 <StatusBadge
                   label={
                     effectiveUpdate?.state === 'available'
@@ -455,13 +452,14 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({
                       : effectiveUpdate?.state === 'downloading'
                         ? `下载中 ${effectiveUpdate.progress_percent ?? 0}%`
                         : effectiveUpdate?.state === 'ready_to_install'
-                          ? '校验通过待安装'
+                          ? '已下载待安装'
                           : effectiveUpdate?.state === 'up_to_date'
                             ? '已是最新'
-                            : '待检测'
+                            : '未检查'
                   }
                   tone={
-                    effectiveUpdate?.state === 'available' || effectiveUpdate?.state === 'ready_to_install'
+                    effectiveUpdate?.state === 'available' ||
+                    effectiveUpdate?.state === 'ready_to_install'
                       ? 'brand'
                       : effectiveUpdate?.state === 'failed'
                         ? 'error'
@@ -475,8 +473,8 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({
                 {effectiveUpdate?.error
                   ? effectiveUpdate.error
                   : effectiveUpdate?.info?.update_available
-                    ? `资产 ${effectiveUpdate.info.asset_name} (${formatBytes(effectiveUpdate.info.asset_size)}) · 升级前强制 SHA-256 与 CMS 证书指纹校验，绝不在生成中自动重启。`
-                    : '经统一代理访问 GitHub Releases；默认绝不强制静默更新。'}
+                    ? `安装包 ${effectiveUpdate.info.asset_name} (${formatBytes(effectiveUpdate.info.asset_size)}) · 下载后自动校验安全性，不会在聊天时强制重启。`
+                    : '发现新版本时仅提示，不会静默自动安装。'}
               </div>
               {effectiveUpdate?.state === 'downloading' && (
                 <div className="mb-progress-track" style={{ marginTop: 6 }}>
@@ -496,8 +494,8 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({
                   disabled={busy}
                   onClick={() => void handleDownloadUpdate()}
                 >
-                  <IconDownload size={13} />
-                  <span>下载更新包</span>
+                  <IconDownload size={14} />
+                  <span>下载更新</span>
                 </button>
               )}
               {effectiveUpdate?.state === 'downloading' && (
@@ -512,26 +510,32 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({
             </div>
           </div>
 
-          <div className="mb-switch-row" style={{ marginTop: 8 }}>
-            <div className="mb-switch-copy">
-              <span className="mb-switch-title">启动后定期自动检查更新</span>
-              <span className="mb-switch-desc">每 24 小时检查一次新版本，仅提示不自动安装。</span>
+          <div className="mb-card" style={{ marginTop: 12 }}>
+            <div className="mb-switch-row">
+              <div className="mb-switch-copy">
+                <span className="mb-switch-title">自动检查新版本</span>
+                <span className="mb-switch-desc">每天检查一次更新，有新版本时仅提醒不自动安装。</span>
+              </div>
+              <MechanicalSwitch
+                checked={autoCheck}
+                label="自动检查新版本"
+                onChange={(v) => void handleSaveUpdatePrefs(updateChannel, v)}
+              />
             </div>
-            <MechanicalSwitch
-              checked={autoCheck}
-              label="自动检查更新"
-              onChange={(v) => void handleSaveUpdatePrefs(updateChannel, v)}
-            />
           </div>
         </section>
       )}
 
       <Modal
         open={explainedError !== null}
-        title={explainedError?.title || '错误诊断说明'}
+        title={explainedError?.title || '原因说明'}
         onClose={() => setExplainedError(null)}
         footer={
-          <button type="button" className="mb-btn mb-btn--primary" onClick={() => setExplainedError(null)}>
+          <button
+            type="button"
+            className="mb-btn mb-btn--primary"
+            onClick={() => setExplainedError(null)}
+          >
             知道了
           </button>
         }
@@ -541,9 +545,8 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({
             <div className="mb-row">
               <span className="mb-tag mb-tag--brand">{explainedError.code}</span>
               {explainedError.http_status && <span className="mb-tag">HTTP {explainedError.http_status}</span>}
-              {explainedError.category && <span className="mb-tag">{explainedError.category}</span>}
             </div>
-            <p style={{ margin: 0, fontSize: 13 }}>{explainedError.message}</p>
+            <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.6 }}>{explainedError.message}</p>
             <div className="mb-banner mb-banner--brand">
               <div>
                 <strong>建议处理：</strong>

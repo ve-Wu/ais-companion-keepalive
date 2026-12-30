@@ -7,11 +7,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 enum class MobileTab(val index: String, val label: String) {
-    Overview("01", "枢纽"),
-    Accounts("02", "凭据"),
-    Models("03", "矩阵"),
-    Network("04", "拓扑"),
-    Diagnostics("05", "断层"),
+    Overview("01", "首页"),
+    Accounts("02", "账号"),
+    Models("03", "模型"),
+    Network("04", "设置"),
+    Diagnostics("05", "诊断"),
 }
 
 data class CompanionUiSnapshot(
@@ -141,43 +141,51 @@ fun parseHistoryItems(arr: JSONArray?): List<HistoryItem> {
 }
 
 fun serviceStateUi(state: String): Pair<String, StatusTone> = when (state) {
-    "running" -> "运行正常" to StatusTone.OK
+    "running" -> "运行中" to StatusTone.OK
     "starting" -> "启动中" to StatusTone.WARN
-    "network_recovering" -> "网络恢复中" to StatusTone.WARN
-    "runtime_recovering" -> "核心恢复中" to StatusTone.WARN
+    "network_recovering" -> "重连中" to StatusTone.WARN
+    "runtime_recovering" -> "恢复中" to StatusTone.WARN
     "stopping" -> "停止中" to StatusTone.WARN
-    "reauth_required" -> "需要重认证" to StatusTone.ERROR
-    "fatal_error", "failed" -> "启动故障" to StatusTone.ERROR
+    "reauth_required" -> "需重新登录" to StatusTone.ERROR
+    "fatal_error", "failed" -> "启动失败" to StatusTone.ERROR
     "stopped" -> "已停止" to StatusTone.IDLE
     else -> "未启动" to StatusTone.IDLE
 }
 
 fun accountStateUi(state: String): Pair<String, StatusTone> = when (state) {
-    "online_ready" -> "在线就绪" to StatusTone.OK
-    "mock_ready" -> "虚拟就绪" to StatusTone.BRAND
-    "verifying" -> "验证中" to StatusTone.WARN
-    "saved", "stored_offline", "unverified" -> "已加密保存" to StatusTone.IDLE
-    "expired" -> "会话失效" to StatusTone.ERROR
-    "restricted" -> "访问受限" to StatusTone.ERROR
-    "rate_limited" -> "上游限流" to StatusTone.WARN
+    "online_ready" -> "正常" to StatusTone.OK
+    "mock_ready" -> "测试模式" to StatusTone.BRAND
+    "verifying" -> "检查中" to StatusTone.WARN
+    "saved", "stored_offline", "unverified" -> "已保存" to StatusTone.IDLE
+    "expired" -> "登录过期" to StatusTone.ERROR
+    "restricted" -> "账号受限" to StatusTone.ERROR
+    "rate_limited" -> "请求频繁" to StatusTone.WARN
     "network_error" -> "网络异常" to StatusTone.WARN
     "runtime_error", "index_unreadable", "clear_failed", "unsynced" -> "状态异常" to StatusTone.ERROR
-    else -> "未配置" to StatusTone.IDLE
+    else -> "未添加" to StatusTone.IDLE
 }
 
 fun healthStateUi(value: String): Pair<String, StatusTone> = when (value.lowercase()) {
     "ok", "healthy", "ready" -> "正常" to StatusTone.OK
-    "online_ready" -> "在线就绪" to StatusTone.OK
-    "assumed_ready" -> "假定就绪" to StatusTone.BRAND
-    "verifying", "saved", "degraded", "rate_limited", "network_recovering", "runtime_recovering" -> "恢复/待验" to StatusTone.WARN
-    "stopped", "not_started", "empty", "idle", "" -> "未激活" to StatusTone.IDLE
-    else -> value to StatusTone.ERROR
+    "online_ready" -> "已登录" to StatusTone.OK
+    "assumed_ready" -> "待确认" to StatusTone.BRAND
+    "verifying", "saved", "degraded", "rate_limited", "network_recovering", "runtime_recovering" -> "恢复中" to StatusTone.WARN
+    "stopped", "not_started", "empty", "idle", "" -> "未开启" to StatusTone.IDLE
+    else -> "异常" to StatusTone.ERROR
 }
 
 fun envSourceCn(src: String): String = when (src) {
-    "egress" -> "出口探测"
-    "host" -> "设备透传"
-    "os" -> "系统地区"
-    "fallback" -> "安全兜底"
+    "egress" -> "自动识别"
+    "host" -> "本机同步"
+    "os" -> "跟随系统"
+    "fallback" -> "默认地区"
     else -> src
+}
+
+fun proxyModeCn(mode: String): String = when (mode.lowercase()) {
+    "system", "" -> "跟随系统"
+    "direct" -> "直连网络"
+    "http" -> "HTTP 代理"
+    "socks5" -> "SOCKS5 代理"
+    else -> mode
 }

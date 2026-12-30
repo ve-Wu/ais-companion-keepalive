@@ -721,7 +721,7 @@ async function main() {
         });
 
         await uiPage.goto(`${ST_HOST}/api/plugins/ais-companion/ui`, { waitUntil: 'domcontentloaded' });
-        await uiPage.locator('.mb-page-title').filter({ hasText: '本机中继枢纽' }).waitFor({ timeout: 15000 });
+        await uiPage.locator('.mb-page-title').filter({ hasText: '首页' }).waitFor({ timeout: 15000 });
 
         const headerText = await uiPage.locator('.mb-masthead').innerText();
         assert(headerText.includes('v1.1.0'), `Expected v1.1.0 in overview masthead, got: ${headerText}`);
@@ -732,20 +732,20 @@ async function main() {
             `Expected running status & gateway URL in control bench, got: ${benchText}`,
         );
         assert.equal(
-            await uiPage.locator('section[aria-label="原生核心引擎引导"]').count(),
+            await uiPage.locator('section[aria-label="安装核心组件"]').count(),
             0,
             'Engine onboarding card should not block when engine is installed',
         );
 
-        // Switch to 04 拓扑 (NetworkPage)
-        await uiPage.locator('.mb-nav-item').filter({ hasText: '拓扑' }).click();
-        await uiPage.locator('.mb-section-title').filter({ hasText: '服务托管与移动端保活' }).waitFor({ timeout: 10000 });
+        // Switch to 设置 (NetworkPage)
+        await uiPage.locator('.mb-nav-item').filter({ hasText: '设置' }).click();
+        await uiPage.locator('.mb-section-title').filter({ hasText: '后台运行与省电' }).waitFor({ timeout: 10000 });
         const networkText = await uiPage.locator('main.mb-main').innerText();
-        assert(!networkText.includes('Windows 系统托盘与启动行为'), 'Desktop tray section must be hidden in ST server plugin mode');
+        assert(!networkText.includes('桌面托盘与开机自启'), 'Desktop tray section must be hidden in ST server plugin mode');
         assert(!networkText.includes('HKCU'), 'HKCU autostart text must be hidden in ST server plugin mode');
 
         // Persist idleSleepMinutes = 30 across page reload
-        const idleGroup = uiPage.locator('[role="group"][aria-label="空闲自动休眠释放内存"]');
+        const idleGroup = uiPage.locator('[role="group"][aria-label="闲置自动休眠"]');
         await idleGroup.getByRole('button', { name: '30 分钟' }).click();
         await waitFor(
             async () => (await idleGroup.getByRole('button', { name: '30 分钟' }).getAttribute('aria-pressed')) === 'true',
@@ -757,40 +757,40 @@ async function main() {
         await uiPage.locator('.mb-page-title').waitFor({ timeout: 15000 });
         uiMonitor.setAllowNavigationAbort(false);
 
-        await uiPage.locator('.mb-nav-item').filter({ hasText: '拓扑' }).click();
-        await uiPage.locator('.mb-section-title').filter({ hasText: '服务托管与移动端保活' }).waitFor({ timeout: 10000 });
+        await uiPage.locator('.mb-nav-item').filter({ hasText: '设置' }).click();
+        await uiPage.locator('.mb-section-title').filter({ hasText: '后台运行与省电' }).waitFor({ timeout: 10000 });
         const persistedPressed = await uiPage
-            .locator('[role="group"][aria-label="空闲自动休眠释放内存"]')
+            .locator('[role="group"][aria-label="闲置自动休眠"]')
             .getByRole('button', { name: '30 分钟' })
             .getAttribute('aria-pressed');
         assert.equal(persistedPressed, 'true', 'idleSleepMinutes=30 did not persist across reload');
 
         // Restore idleSleepMinutes = 0 so idle sleep never interferes with Phase 2
         await uiPage
-            .locator('[role="group"][aria-label="空闲自动休眠释放内存"]')
-            .getByRole('button', { name: '关闭 (0)' })
+            .locator('[role="group"][aria-label="闲置自动休眠"]')
+            .getByRole('button', { name: '关闭' })
             .click();
         await waitFor(
             async () =>
                 (await uiPage
-                    .locator('[role="group"][aria-label="空闲自动休眠释放内存"]')
-                    .getByRole('button', { name: '关闭 (0)' })
+                    .locator('[role="group"][aria-label="闲置自动休眠"]')
+                    .getByRole('button', { name: '关闭' })
                     .getAttribute('aria-pressed')) === 'true',
             { timeoutMs: 8000, intervalMs: 100, label: 'idleSleepMinutes restored to 0' },
         );
 
-        // Switch to 05 断层 (DiagnosticsPage)
-        await uiPage.locator('.mb-nav-item').filter({ hasText: '断层' }).click();
-        await uiPage.locator('.mb-section-title').filter({ hasText: '6 层零探活健康矩阵' }).waitFor({ timeout: 10000 });
+        // Switch to 诊断 (DiagnosticsPage)
+        await uiPage.locator('.mb-nav-item').filter({ hasText: '诊断' }).click();
+        await uiPage.locator('.mb-section-title').filter({ hasText: '各模块运行状态' }).waitFor({ timeout: 10000 });
         const diagPageText = await uiPage.locator('main.mb-main').innerText();
-        assert(!diagPageText.includes('应用内版本检测与安全更新'), '05.C desktop updater section must be hidden in plugin mode');
-        assert.equal(await uiPage.getByRole('button', { name: '打开报告目录' }).count(), 0, 'Open report folder button must be hidden in plugin mode');
+        assert(!diagPageText.includes('版本更新'), 'Desktop updater section must be hidden in plugin mode');
+        assert.equal(await uiPage.getByRole('button', { name: '打开文件夹' }).count(), 0, 'Open report folder button must be hidden in plugin mode');
 
-        // Click 刷新诊断 and wait for 6-layer health update
-        await uiPage.getByRole('button', { name: '刷新诊断' }).click();
-        await uiPage.locator('.mb-toast').filter({ hasText: '6 层健康检查与遥测快照已更新' }).waitFor({ timeout: 10000 });
-        const l1l2l3Ok = await uiPage.locator('.mb-section').filter({ hasText: '6 层零探活健康矩阵' }).innerText();
-        assert(l1l2l3Ok.includes('L1') && l1l2l3Ok.includes('L2') && l1l2l3Ok.includes('L3'), '6-layer health cells missing');
+        // Click 重新检查 and wait for health update
+        await uiPage.getByRole('button', { name: '重新检查' }).click();
+        await uiPage.locator('.mb-toast').filter({ hasText: '运行状态已刷新' }).waitFor({ timeout: 10000 });
+        const l1l2l3Ok = await uiPage.locator('.mb-section').filter({ hasText: '各模块运行状态' }).innerText();
+        assert(l1l2l3Ok.includes('本地接口') && l1l2l3Ok.includes('核心服务') && l1l2l3Ok.includes('内部通信'), 'Health cards missing');
 
         // Fetch pairing key via authenticated RPC inside UI context so we can verify diagnostics download redaction!
         const pairingKeyForAudit = await uiPage.evaluate(async () => {
@@ -810,7 +810,7 @@ async function main() {
         // Trigger diagnostics JSON download via UI button
         const [download] = await Promise.all([
             uiPage.waitForEvent('download', { timeout: 15000 }),
-            uiPage.getByRole('button', { name: '导出诊断报告' }).click(),
+            uiPage.getByRole('button', { name: '导出排障报告' }).click(),
         ]);
         const downloadedName = download.suggestedFilename();
         assert.match(downloadedName, /^ais-companion-diagnostics-.*\.json$/);
@@ -851,7 +851,7 @@ async function main() {
         });
 
         await mobilePage.goto(`${ST_HOST}/api/plugins/ais-companion/ui`, { waitUntil: 'domcontentloaded' });
-        await mobilePage.locator('.mb-page-title').filter({ hasText: '本机中继枢纽' }).waitFor({ timeout: 15000 });
+        await mobilePage.locator('.mb-page-title').filter({ hasText: '首页' }).waitFor({ timeout: 15000 });
 
         const mobileOverflow = {};
         const checkOverflow = async tabKey => {
@@ -869,17 +869,17 @@ async function main() {
         };
 
         await checkOverflow('overview');
-        await mobilePage.locator('.mb-nav-item').filter({ hasText: '凭据' }).tap();
+        await mobilePage.locator('.mb-nav-item').filter({ hasText: '账号' }).tap();
         await mobilePage.locator('.mb-page-title').waitFor({ timeout: 10000 });
         await checkOverflow('accounts');
-        await mobilePage.locator('.mb-nav-item').filter({ hasText: '矩阵' }).tap();
+        await mobilePage.locator('.mb-nav-item').filter({ hasText: '模型' }).tap();
         await mobilePage.locator('.mb-page-title').waitFor({ timeout: 10000 });
         await checkOverflow('models');
-        await mobilePage.locator('.mb-nav-item').filter({ hasText: '拓扑' }).tap();
-        await mobilePage.locator('.mb-section-title').filter({ hasText: '服务托管与移动端保活' }).waitFor({ timeout: 10000 });
+        await mobilePage.locator('.mb-nav-item').filter({ hasText: '设置' }).tap();
+        await mobilePage.locator('.mb-section-title').filter({ hasText: '后台运行与省电' }).waitFor({ timeout: 10000 });
         await checkOverflow('network');
-        await mobilePage.locator('.mb-nav-item').filter({ hasText: '断层' }).tap();
-        await mobilePage.locator('.mb-section-title').filter({ hasText: '6 层零探活健康矩阵' }).waitFor({ timeout: 10000 });
+        await mobilePage.locator('.mb-nav-item').filter({ hasText: '诊断' }).tap();
+        await mobilePage.locator('.mb-section-title').filter({ hasText: '各模块运行状态' }).waitFor({ timeout: 10000 });
         await checkOverflow('diagnostics');
 
         mobileMonitor.setAllowNavigationAbort(true);
@@ -964,7 +964,7 @@ async function main() {
             { timeoutMs: 15000, intervalMs: 150, label: 'extension data-mode="server-plugin"' },
         );
 
-        const openConsoleLink = panel.getByRole('link', { name: '打开完整控制台' });
+        const openConsoleLink = panel.getByRole('link', { name: '打开管理界面' });
         const consoleHref = await openConsoleLink.getAttribute('href');
         assert.equal(consoleHref, '/api/plugins/ais-companion/ui');
 
@@ -974,8 +974,8 @@ async function main() {
         const extEndpointCode = (await panel.locator('.ais-mb-code').innerText()).trim();
         assert.equal(extEndpointCode, `${GATEWAY_ORIGIN}/v1`);
 
-        // Click 配置本地连接 & verify ST custom endpoint + streaming enabled
-        await panel.getByRole('button', { name: '配置本地连接' }).click();
+        // Click 一键填入连接 & verify ST custom endpoint + streaming enabled
+        await panel.getByRole('button', { name: '一键填入连接' }).click();
         await panel.getByRole('status').filter({ hasText: /已填写本地连接/ }).waitFor({ timeout: 10000 });
         assert.equal(await stPage.locator('#custom_api_url_text').inputValue(), `${GATEWAY_ORIGIN}/v1`);
         assert.equal(await stPage.locator('#main_api').inputValue(), 'openai');

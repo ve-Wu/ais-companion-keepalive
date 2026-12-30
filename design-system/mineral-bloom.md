@@ -1,44 +1,60 @@
-# Mineral Bloom Futurism — AIS Companion 统一设计系统规范
+# Material 3 / Material You — AIS Companion 统一设计系统规范
 
-> **LIFE ROOTS. MATTER HOLDS.**
-> 核心母题：`LIFE`（生命节点、分支与连接）· `MATTER`（灰黑哑光陶瓷与矿物实体）· `ORDER`（精密网格、刻线与机械节律）
+> 面向普通用户的跨平台设计规范，覆盖 **Web / Windows 桌面端控制台**、**SillyTavern 前端扩展** 与 **Android Jetpack Compose 应用**。
+> 双主题方案：`浅色（Google Blue · Light）` · `深色（Google Blue · Dark）` · `跟随系统 / 自动`
 
-## 1. 材质与色彩比例（70 / 20 / 10）
+## 1. 色彩体系（Material 3 Tonal Surface）
 
-- **70% 灰黑哑光陶瓷基底**：`#141318`（深凹槽）→ `#1C1B20`（一体主胎体 Charcoal）→ `#222027`（导航/次级通道）→ `#2A2830`（交互浅浮雕基面）→ `#343139`（Ceramic 抬升面）。
-- **20% 中性骨白信息色**：`#E7E3E8`（Bone White 主文字，对比度 13.6:1）、`#C4BEC8`（次级正文，9.5:1）、`#958E9C`（技术注释与索引标号，5.4:1，满足 WCAG AA）、`rgba(231,227,232,0.085)`（平面刻印线）。
-- **10% 舒俱来矿紫品牌表达**：`#74518F`（Sugilite 静态哑光矿釉）、`#B39ACB`（Mist Violet 选中态、焦点框、结构强调线）。
-- **独立语义状态色（严格禁用紫色替代状态色）**：
-  - 在线/健康/可用：矿石翡翠 `#4FA381` / `#7EC9AA`（底面 `#1A2823`）
-  - 恢复/验证/设备绑定警告/限流：矿物赭石 `#D49B4B` / `#E8BD7C`（底面 `#29231A`）
-  - 重认证/致命错误/危险操作：矿物朱砂 `#C95B61` / `#E68D92`（底面 `#2C1C1F`）
-  - 停止/未启动/未验证：石板岩灰 `#7C7E8D` / `#A8AAB8`（底面 `#23232A`）
+深浅两套主题共享同一套 Material 3 色阶与语义状态令牌（定义于 [tokens.json](tokens.json)，由 [generate_tokens.py](generate_tokens.py) 同步生成 CSS、Compose Kotlin 与应用图标）：
 
-## 2. 结构与空间层次：Adaptive Monolith（柔性一体成型）
+### 1.1 浅色主题（Light）
 
-- 禁止将所有功能拆成悬浮圆角 SaaS 卡片矩阵。
-- 整个界面视作同一块烧制陶瓷体，依靠 **1px 平面刻线（groove/etched）**、**微妙明度阶梯**、**非对称编辑留白**组织区域。
-- 仅对关键交互件（主操作按钮、活动开关、选中片段）施加克制的**浅浮雕（1px 顶部微亮棱 + 浅底影）**，对输入槽和只读技术数值槽施加**轻微内凹**。
-- 禁止大面积玻璃模糊、厚重新拟态阴影与胶囊按钮（圆角严格约束在 `2px / 4px / 8px / 12px`）。
+- **中性表面层级**：`#FFFFFF`（主页面背景 `surface`）→ `#F8FAFD`（导航栏 / 次级容器 `surfaceContainerLow`）→ `#F0F4F9`（内容卡片 / 分组底面 `surfaceContainer`）→ `#E9EEF6`（次级交互面 `surfaceContainerHigh`）→ `#DDE3EA`（输入槽 / 强调容器 `surfaceContainerHighest`）。
+- **文字与线条**：`#1F1F1F`（主文字 `onSurface`）、`#444746`（次级正文 `onSurfaceVariant`）、`#5E6368`（辅助提示）、`#C4C7C5` / `#E0E3E7`（轮廓与分隔线）。
+- **主色与容器**：`#0B57D0`（Google Blue 主色 `primary`）、`#D3E3FD`（主色浅底 `primaryContainer`，前景 `#041E49`）。
+- **独立语义状态色**：
+  - 正常 / 运行中：`#146C2E`（底面 `#E6F4EA`）
+  - 警告 / 处理中：`#B06000`（底面 `#FEF7E0`）
+  - 错误 / 需重登：`#B3261E`（底面 `#FCE8E6`）
+  - 未启动 / 离线：`#5E6368`（底面 `#F1F3F4`）
 
-## 3. 光效与机械节律动效
+### 1.2 深色主题（Dark）
 
-- 静态状态下紫色保持沉静哑光矿釉感；仅在状态切换、连接建立、复制/刷新确认等离散事件触发时，沿结构边缘释放 `520ms` 单次**内透微光（inner gleam）**，结束后彻底回归静止。
-- 全部交互过渡采用精准无回弹机械曲线 `cubic-bezier(0.2, 0.9, 0.25, 1.0)`（点按 `110ms`，切换 `180ms`），零无限呼吸/漂浮/弹跳动画，严格尊重 `prefers-reduced-motion`。
+- **中性表面层级**：`#131314`（主页面背景 `surface`）→ `#1B1B1D`（导航栏 `surfaceContainerLow`）→ `#1E1F20`（内容卡片 `surfaceContainer`）→ `#282A2C`（次级交互面 `surfaceContainerHigh`）→ `#333537`（强调容器 `surfaceContainerHighest`）。
+- **文字与线条**：`#E3E3E3`（主文字 `onSurface`）、`#C4C7C5`（次级正文 `onSurfaceVariant`）、`#9AA0A6`（辅助提示）、`#444746` / `#3C4043`（轮廓与分隔线）。
+- **主色与容器**：`#A8C7FA`（主色 `primary`，前景 `#062E6F`）、`#0842A0`（主色容器 `primaryContainer`，前景 `#D3E3FD`）。
+- **独立语义状态色**：
+  - 正常 / 运行中：`#81C995`（底面 `#173221`）
+  - 警告 / 处理中：`#FDD663`（底面 `#332914`）
+  - 错误 / 需重登：`#F28B82`（底面 `#3B1D1D`）
+  - 未启动 / 离线：`#9AA0A6`（底面 `#282A2C`）
 
-## 4. 统一仿生符号语法（[bionic-symbols.json](file:///C:/workspace/ais-companion/design-system/bionic-symbols.json)）
+## 2. 布局、圆角与层级规则
 
-| 索引 | 一级页面 | 专属仿生图形 | 视觉与功能语义 |
-|---|---|---|---|
-| `Mark` | 品牌徽标 | **AIS Monolith Bloom** | 八角切面矿物容器包裹三枝放射脉络 |
-| `01` | 枢纽（Overview） | **根脉枢纽 Vascular Hub** | 核心矿晶向环回/凭据/出口/队列四端辐射 |
-| `02` | 凭据（Accounts） | **晶簇分枝 Crystal Branch** | 主干非对称分枝承载多账户六角晶簇胶囊 |
-| `03` | 矩阵（Models） | **放射花萼 Radial Calyx** | 八轴叶序网格与同心刻度映射模型能力谱 |
-| `04` | 拓扑（Network） | **导管拓扑 Conduit Topology** | 双导管经切面阀体汇聚，隐喻端口/代理/队列 |
-| `05` | 断层（Diagnostics） | **节律断层 Strata Pulse** | 六层矿物岩层被生命主脉贯穿，对应 6 层健康检查 |
+- 使用 Material 3 **Tonal Elevation（色调阶梯）** 区分卡片与分组层级，保持简洁无装饰噪点，不使用厚重阴影或花哨渐变。
+- 圆角规范：卡片 `16px–20px`，输入槽与列表项 `12px`，按钮 / 导航选中胶囊 / 状态标签使用 `full` 胶囊圆角。
+- 严格采用面向大众的直白中文文案：一级导航统一为 **首页、账号、模型、网络、诊断**，避免晦涩术语。
 
-## 5. 三端差异化规则
+## 3. 统一符号图标（[bionic-symbols.json](bionic-symbols.json)）
 
-- **桌面端（Windows WebView2 + React）**：完整视觉基准。宽屏（`≥960px`）左侧 `212px` 刻线脊柱导航 + 右侧非对称编辑顶栏与精密双栏网格；中屏（`620–959px`）转为紧凑顶/侧栏；窄屏（`<620px`）重组为单列竖向一体流。
-- **移动端（Android Jetpack Compose Material 3）**：触控优先重组，`≥48dp` 触控目标，安全区与软键盘避让，竖屏底部刻线导航栏，横屏/平板切为侧边导航轨，原生 Canvas 矢量绘制同一套仿生符号。
-- **SillyTavern 扩展**：样式严格限定在 `#ais-companion-settings` 作用域内，通过 CSS 变量回退机制优先继承宿主背景、文字与边框，保留 AIS 品牌徽标、左缘矿紫脊线、微陶瓷内凹槽与独立语义状态点。
+全部品牌与页面符号由 [bionic-symbols.json](bionic-symbols.json) 统一管理并生成至 Web SVG、Android Compose 与应用图标资源：
+
+| 一级页面 | 符号标识 | 说明 |
+|---|---|---|
+| 品牌徽标 | `brandMark` | 圆角矩形徽标与 Gemini 风格星芒轮廓 |
+| 首页（Overview） | `overview` | 仪表概览与一键启停/填入入口 |
+| 账号（Accounts） | `accounts` | Google 账号登录、状态检查与切换 |
+| 模型（Models） | `models` | 模型列表、搜索筛选与显示开关 |
+| 网络（Network） | `network` | 端口、网络代理、队列与系统设置 |
+| 诊断（Diagnostics） | `diagnostics` | 状态自检、最近日志与问题反馈包 |
+
+## 4. 各端主题同步与适配要求
+
+- **Web / Windows 桌面端控制台（`desktop-ui` + `windows/desktop` + `server-plugin`）**：
+  - 支持 **浅色 / 深色 / 自动** 三态即时切换与 `localStorage['ais_companion_theme']` 持久化，配合内联首帧脚本防止冷启动闪屏。
+  - Windows WebView2 宿主实时同步原生窗口背景色与 DWM 标题栏深浅模式（`#FFFFFF`/`#F0F4F9` 与 `#131314`/`#1E1F20`）。
+  - 响应式断点覆盖桌面宽窗、平板中窗与 390px 手机窄屏（零水平溢出）。
+- **Android 移动端（`android/app`，Jetpack Compose Material 3）**：
+  - 由 `MineralTheme` + Material 3 `lightColorScheme` / `darkColorScheme` 驱动全部 5 个页面，配套 `values/themes.xml` 与 `values-night/themes.xml` 冷启动背景与 Edge-to-Edge 状态栏适配。
+- **SillyTavern 前端扩展（`extension/`）**：
+  - 样式严格限定在 `#ais-companion-settings` 与 `#ais_companion_port_input` 作用域内，零全局污染；支持 **浅色 / 深色 / 自动** 切换并在「自动」模式下自动感知酒馆宿主当前深浅主题亮度以保证文字与按钮高对比度。

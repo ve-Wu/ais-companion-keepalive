@@ -765,14 +765,14 @@ test('Managed Mode on non-loopback LAN hostname: probe /meta, start/stop RPC wit
   assert.doesNotMatch(panel.textContent, /本机环回地址|仅本机/);
 
   // Console link, platform strip, endpoint with plugin listen_port
-  const consoleLink = env.findLink(panel, '打开完整控制台');
-  assert.ok(consoleLink, 'Must render 「打开完整控制台」 link');
+  const consoleLink = env.findLink(panel, '打开管理界面');
+  assert.ok(consoleLink, 'Must render 「打开管理界面」 link');
   assert.equal(consoleLink.href, '/api/plugins/ais-companion/ui');
   assert.equal(consoleLink.target, '_blank');
   assert.match(consoleLink.rel, /noopener/);
   assert.match(consoleLink.rel, /noreferrer/);
 
-  assert.match(panel.textContent, /服务端托管 · linux-arm64/);
+  assert.match(panel.textContent, /插件模式 · linux-arm64/);
   assert.match(panel.textContent, /http:\/\/127\.0\.0\.1:41905\/v1/);
   assert.match(env.getPill(panel).textContent, /已停止/);
 
@@ -803,9 +803,9 @@ test('Managed Mode on non-loopback LAN hostname: probe /meta, start/stop RPC wit
   assert.equal(stopCall.body.action, 'service.stop');
   assert.ok(env.findButton(panel, '启动服务'), 'Toggle button should switch back to 「启动服务」 after stop');
 
-  // Click 「配置本地连接」 -> updates ST controls to plugin listen_port (41905) and enables streaming
-  const configBtn = env.findButton(panel, '配置本地连接');
-  assert.ok(configBtn, 'Must render 「配置本地连接」');
+  // Click 「一键填入连接」 -> updates ST controls to plugin listen_port (41905) and enables streaming
+  const configBtn = env.findButton(panel, '一键填入连接');
+  assert.ok(configBtn, 'Must render 「一键填入连接」');
   configBtn.click();
 
   assert.equal(env.doc.getElementById('custom_api_url_text').value, 'http://127.0.0.1:41905/v1');
@@ -816,9 +816,9 @@ test('Managed Mode on non-loopback LAN hostname: probe /meta, start/stop RPC wit
   assert.equal(env.stContext.chatCompletionSettings.stream_openai, true);
   assert.match(env.getStatus(panel).textContent, /已填写本地连接/);
 
-  // Click 「复制配对密钥」 -> calls pairing.get, copies to clipboard, NEVER displays secret in DOM
-  const copyKeyBtn = env.findButton(panel, '复制配对密钥');
-  assert.ok(copyKeyBtn, 'Must render 「复制配对密钥」');
+  // Click 「复制密钥」 -> calls pairing.get, copies to clipboard, NEVER displays secret in DOM
+  const copyKeyBtn = env.findButton(panel, '复制密钥');
+  assert.ok(copyKeyBtn, 'Must render 「复制密钥」');
   copyKeyBtn.click();
 
   await waitFor(() => env.clipboardWrites.includes(pairingSecret), { label: 'pairing key copied to clipboard' });
@@ -826,15 +826,15 @@ test('Managed Mode on non-loopback LAN hostname: probe /meta, start/stop RPC wit
   assert.equal(pairingCall.headers['x-csrf-token'], 'csrf-lan-token-777');
   assert.ok(!panel.textContent.includes(pairingSecret), 'Pairing key plaintext must NEVER appear in panel DOM');
   assert.ok(!env.getStatus(panel).textContent.includes(pairingSecret), 'Pairing key plaintext must NEVER appear in status');
-  assert.match(env.getStatus(panel).textContent, /配对密钥/);
+  assert.match(env.getStatus(panel).textContent, /密钥/);
 
-  // Click 「复制端点」 -> copies endpoint URL
-  const copyEndpointBtn = env.findButton(panel, '复制端点');
-  assert.ok(copyEndpointBtn, 'Must render 「复制端点」');
+  // Click 「复制地址」 -> copies endpoint URL
+  const copyEndpointBtn = env.findButton(panel, '复制地址');
+  assert.ok(copyEndpointBtn, 'Must render 「复制地址」');
   copyEndpointBtn.click();
   await waitFor(() => env.clipboardWrites.includes('http://127.0.0.1:41905/v1'), { label: 'endpoint copied' });
 
-  // Click 「检测服务」 after port changes & worker enters idle sleep -> updates endpoint & pill
+  // Click 「刷新状态」 after port changes & worker enters idle sleep -> updates endpoint & pill
   metaState = {
     ...metaState,
     listen_port: 41911,
@@ -843,11 +843,11 @@ test('Managed Mode on non-loopback LAN hostname: probe /meta, start/stop RPC wit
     service_state: 'stopped',
     online_models: 0,
   };
-  const detectBtn = env.findButton(panel, '检测服务');
-  assert.ok(detectBtn, 'Must render 「检测服务」');
+  const detectBtn = env.findButton(panel, '刷新状态');
+  assert.ok(detectBtn, 'Must render 「刷新状态」');
   detectBtn.click();
 
-  await waitFor(() => panel.textContent.includes('http://127.0.0.1:41911/v1') && env.getPill(panel).textContent.includes('休眠待唤醒'), {
+  await waitFor(() => panel.textContent.includes('http://127.0.0.1:41911/v1') && env.getPill(panel).textContent.includes('休眠中'), {
     label: 'detect refreshes /meta port and sleeping pill',
   });
 
@@ -861,7 +861,7 @@ test('Managed Mode on non-loopback LAN hostname: probe /meta, start/stop RPC wit
   const fallbackPanel = fallbackEnv.doc.getElementById('ais-companion-settings');
   await waitFor(() => fallbackPanel.dataset.mode === 'server-plugin', { label: 'fallback env managed mode' });
 
-  fallbackEnv.findButton(fallbackPanel, '复制配对密钥').click();
+  fallbackEnv.findButton(fallbackPanel, '复制密钥').click();
   await waitFor(() => fallbackEnv.doc.execCommandCalls.some((c) => c.command === 'copy'), {
     label: 'execCommand copy fallback invoked',
   });
@@ -879,7 +879,7 @@ test('Managed Mode on non-loopback LAN hostname: probe /meta, start/stop RPC wit
   const rejectPanel = rejectEnv.doc.getElementById('ais-companion-settings');
   await waitFor(() => rejectPanel.dataset.mode === 'server-plugin', { label: 'reject env managed mode' });
 
-  rejectEnv.findButton(rejectPanel, '复制配对密钥').click();
+  rejectEnv.findButton(rejectPanel, '复制密钥').click();
   await waitFor(() => rejectEnv.doc.execCommandCalls.some((c) => c.command === 'copy'), {
     label: 'rejected clipboard falls back to execCommand copy',
   });
@@ -890,11 +890,11 @@ test('Managed Mode on non-loopback LAN hostname: probe /meta, start/stop RPC wit
 
   // Test both clipboard.writeText rejecting AND execCommand returning false -> warns safely without leaking secret
   rejectEnv.doc.execCommandHandler = () => false;
-  rejectEnv.findButton(rejectPanel, '复制配对密钥').click();
+  rejectEnv.findButton(rejectPanel, '复制密钥').click();
   await waitFor(() => rejectEnv.getStatus(rejectPanel).dataset.tone === 'warn', {
     label: 'failed execCommand renders warning status',
   });
-  assert.match(rejectEnv.getStatus(rejectPanel).textContent, /打开完整控制台/);
+  assert.match(rejectEnv.getStatus(rejectPanel).textContent, /打开管理界面/);
   assert.equal(rejectEnv.doc.querySelectorAll('textarea').length, 0, 'Temporary textarea must be removed even when copy fails');
   assert.ok(!rejectPanel.textContent.includes(pairingSecret), 'Secret must NEVER leak in DOM when all clipboard APIs fail');
 });
@@ -952,8 +952,8 @@ test('Managed Mode missing engine: invokes service.start RPC for disk rescan, ha
   const panel = env.doc.getElementById('ais-companion-settings');
   await waitFor(() => panel.dataset.mode === 'server-plugin', { label: 'managed mode with missing engine' });
 
-  assert.match(env.getPill(panel).textContent, /缺引擎/);
-  assert.match(panel.textContent, /服务端托管 · android-arm64/);
+  assert.match(env.getPill(panel).textContent, /待安装/);
+  assert.match(panel.textContent, /插件模式 · android-arm64/);
 
   // 1) Engine still missing on disk: clicking 「启动服务」 invokes service.start RPC and renders engine_not_installed guidance
   const startBtn = env.findButton(panel, '启动服务');
@@ -964,12 +964,12 @@ test('Managed Mode missing engine: invokes service.start RPC for disk rescan, ha
     () =>
       rpcCalls.length === 1 &&
       !startBtn.disabled &&
-      env.getStatus(panel).textContent.includes('打开完整控制台'),
+      env.getStatus(panel).textContent.includes('打开管理界面'),
     { label: 'server-returned engine_not_installed guidance' },
   );
   assert.equal(rpcCalls[0].action, 'service.start');
   assert.equal(env.getStatus(panel).dataset.tone, 'warn');
-  assert.match(env.getPill(panel).textContent, /缺引擎/);
+  assert.match(env.getPill(panel).textContent, /待安装/);
 
   // 2) Engine installed in console tab without reloading ST: clicking 「启动服务」 again succeeds immediately!
   engineInstalled = true;
@@ -1029,7 +1029,7 @@ test('Managed Mode safety guard: refuses to overwrite non-AIS Custom URL, custom
   const panel = env.doc.getElementById('ais-companion-settings');
   await waitFor(() => panel.dataset.mode === 'server-plugin', { label: 'managed mode safety guard' });
 
-  env.findButton(panel, '配置本地连接').click();
+  env.findButton(panel, '一键填入连接').click();
 
   assert.equal(env.doc.getElementById('custom_api_url_text').value, 'https://api.example.com/v1');
   assert.equal(env.stContext.chatCompletionSettings.custom_url, 'https://api.example.com/v1');
@@ -1045,7 +1045,7 @@ test('Managed Mode safety guard: refuses to overwrite non-AIS Custom URL, custom
   const panel2 = env2.doc.getElementById('ais-companion-settings');
   await waitFor(() => panel2.dataset.mode === 'server-plugin', { label: 'managed mode key guard' });
 
-  env2.findButton(panel2, '配置本地连接').click();
+  env2.findButton(panel2, '一键填入连接').click();
   assert.equal(env2.doc.getElementById('custom_api_url_text').value, '');
   assert.equal(env2.getStatus(panel2).dataset.tone, 'warn');
   assert.match(env2.getStatus(panel2).textContent, /已有密钥或正在编辑/);
@@ -1061,7 +1061,7 @@ test('Managed Mode safety guard: refuses to overwrite non-AIS Custom URL, custom
   const panel3 = env3.doc.getElementById('ais-companion-settings');
   await waitFor(() => panel3.dataset.mode === 'server-plugin', { label: 'managed mode custom headers guard' });
 
-  env3.findButton(panel3, '配置本地连接').click();
+  env3.findButton(panel3, '一键填入连接').click();
   assert.equal(env3.doc.getElementById('custom_api_url_text').value, '');
   assert.equal(env3.getStatus(panel3).dataset.tone, 'warn');
   assert.match(env3.getStatus(panel3).textContent, /已有其他端点或自定义参数/);
@@ -1097,7 +1097,7 @@ test('Managed Mode 403 non-admin: displays clear Chinese admin-only notice witho
   );
 
   assert.equal(env.findButton(panel, '启动服务'), null, 'Non-admin view must not render start button');
-  assert.equal(env.findLink(panel, '打开完整控制台'), null, 'Non-admin view must not render console link');
+  assert.equal(env.findLink(panel, '打开管理界面'), null, 'Non-admin view must not render console link');
 });
 
 test('Standalone Mode fallback (404 on /meta): non-loopback warning & loopback full standalone compatibility', async (t) => {
@@ -1120,7 +1120,7 @@ test('Standalone Mode fallback (404 on /meta): non-loopback warning & loopback f
     { label: 'standalone non-loopback warning' },
   );
   assert.match(lanEnv.getPill(lanPanel).textContent, /仅本机/);
-  assert.equal(lanEnv.findLink(lanPanel, '打开完整控制台'), null);
+  assert.equal(lanEnv.findLink(lanPanel, '打开管理界面'), null);
 
   // 2) Loopback hostname -> original standalone controls & real /health probe
   const mockCompanion = await startHttpServer((req, res) => {
@@ -1162,17 +1162,17 @@ test('Standalone Mode fallback (404 on /meta): non-loopback warning & loopback f
   assert.equal(localPanel.dataset.mode, 'standalone');
   const portInput = localEnv.doc.getElementById('ais_companion_port_input');
   const applyPortBtn = localEnv.findButton(localPanel, '应用端口');
-  const detectBtn = localEnv.findButton(localPanel, '检测服务');
-  const configureBtn = localEnv.findButton(localPanel, '配置本地连接');
-  const copyBtn = localEnv.findButton(localPanel, '复制端点');
+  const detectBtn = localEnv.findButton(localPanel, '刷新状态');
+  const configureBtn = localEnv.findButton(localPanel, '一键填入连接');
+  const copyBtn = localEnv.findButton(localPanel, '复制地址');
   const openCompanionLink = localEnv.findLink(localPanel, '打开伴侣程序');
   const statusEl = localEnv.getStatus(localPanel);
 
   assert.ok(portInput, 'Standalone port input preserved');
   assert.ok(applyPortBtn, 'Standalone 「应用端口」 button preserved');
-  assert.ok(detectBtn, 'Standalone 「检测服务」 button preserved');
-  assert.ok(configureBtn, 'Standalone 「配置本地连接」 button preserved');
-  assert.ok(copyBtn, 'Standalone 「复制端点」 button preserved');
+  assert.ok(detectBtn, 'Standalone 「刷新状态」 button preserved');
+  assert.ok(configureBtn, 'Standalone 「一键填入连接」 button preserved');
+  assert.ok(copyBtn, 'Standalone 「复制地址」 button preserved');
   assert.ok(openCompanionLink, 'Standalone 「打开伴侣程序」 link preserved');
   assert.equal(openCompanionLink.href, 'ais-companion://open');
   assert.ok(statusEl, 'Standalone [role="status"] preserved');
@@ -1230,7 +1230,7 @@ test('Managed Mode state badges and loopback transition: covers 需重登 / 启�
   await waitFor(() => panel.dataset.mode === 'server-plugin', { label: 'loopback switches to server-plugin' });
   assert.match(env.getPill(panel).textContent, /需重登/);
 
-  const detectBtn = env.findButton(panel, '检测服务');
+  const detectBtn = env.findButton(panel, '刷新状态');
   for (const [patch, expectedBadge] of [
     [{ service_state: 'starting', account_state: 'saved' }, '启动中'],
     [{ service_state: 'network_recovering', account_state: 'saved' }, '恢复中'],
@@ -1325,4 +1325,49 @@ test('Extension manifest version 1.1.0 and strict CSS scoping under #ais-compani
   );
   assert.deepEqual(unscoped, [], `Found unscoped global CSS selectors: ${unscoped.join(', ')}`);
   assert.match(css, /a\.ais-mb-btn--primary/, 'Primary button style must also apply to <a> console button');
+  assert.match(css, /#ais-companion-settings\[data-theme="dark"\]/, 'CSS must define Obsidian Ceramic dark theme');
+  assert.match(css, /#ais-companion-settings\[data-theme="light"\]/, 'CSS must define Porcelain Quartzite light theme');
+  assert.match(
+    css,
+    /#ais-companion-settings\[data-theme="system"\]\[data-resolved-theme="light"\]/,
+    'CSS must define host-adaptive light mineral pigments',
+  );
+});
+
+test('Extension Dual-Kiln theme switcher: defaults to system, switches between Porcelain light & Obsidian dark, persists to shared ais_companion_theme key', async (t) => {
+  const mockSt = await startHttpServer((_req, res) => {
+    res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ error: 'Not Found' }));
+  });
+  t.after(() => mockSt.close());
+
+  const env = await loadExtensionSandbox({ stOrigin: mockSt.origin, hostname: '127.0.0.1' });
+  assert.deepEqual(env.addedGlobalKeys, [], 'Theme switcher must not pollute global window');
+  const panel = env.doc.getElementById('ais-companion-settings');
+  assert.equal(panel.dataset.theme, 'system');
+
+  const lightBtn = env.findButton(panel, '浅色');
+  const darkBtn = env.findButton(panel, '深色');
+  const autoBtn = env.findButton(panel, '自动');
+  assert.ok(lightBtn && darkBtn && autoBtn, 'Must render 浅色 / 深色 / 自动 theme buttons');
+  assert.equal(autoBtn.getAttribute('aria-pressed'), 'true');
+
+  lightBtn.click();
+  assert.equal(panel.dataset.theme, 'light');
+  assert.equal(panel.dataset.resolvedTheme, 'light');
+  assert.equal(lightBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(darkBtn.getAttribute('aria-pressed'), 'false');
+  assert.equal(env.sandbox.localStorage.getItem('ais_companion_theme'), 'light');
+
+  darkBtn.click();
+  assert.equal(panel.dataset.theme, 'dark');
+  assert.equal(panel.dataset.resolvedTheme, 'dark');
+  assert.equal(darkBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(lightBtn.getAttribute('aria-pressed'), 'false');
+  assert.equal(env.sandbox.localStorage.getItem('ais_companion_theme'), 'dark');
+
+  autoBtn.click();
+  assert.equal(panel.dataset.theme, 'system');
+  assert.equal(autoBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(env.sandbox.localStorage.getItem('ais_companion_theme'), 'system');
 });

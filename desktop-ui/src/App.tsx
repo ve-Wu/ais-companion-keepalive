@@ -11,7 +11,22 @@ import type {
   UpdateStatusSnapshot,
 } from './bridge/types';
 import { BionicGlyph } from './components/BionicGlyph';
+import {
+  IconMoon,
+  IconNavAccounts,
+  IconNavDiagnostics,
+  IconNavModels,
+  IconNavOverview,
+  IconNavSettings,
+  IconSun,
+  IconThemeAuto,
+} from './components/Icons';
 import { StatusBadge, serviceStateMeta } from './components/Primitives';
+import {
+  type ThemePreference,
+  themePreferenceLabel,
+  useMineralTheme,
+} from './design/theme';
 import { AccountsPage } from './pages/AccountsPage';
 import { DiagnosticsPage } from './pages/DiagnosticsPage';
 import { ModelsPage } from './pages/ModelsPage';
@@ -24,15 +39,32 @@ interface ToastItem {
   tone: 'brand' | 'ok' | 'error';
 }
 
-const NAV_ITEMS: { id: PageId; index: string; label: string }[] = [
-  { id: 'overview', index: '01', label: '枢纽' },
-  { id: 'accounts', index: '02', label: '凭据' },
-  { id: 'models', index: '03', label: '矩阵' },
-  { id: 'network', index: '04', label: '拓扑' },
-  { id: 'diagnostics', index: '05', label: '断层' },
+const NAV_ITEMS: {
+  id: PageId;
+  shortcut: number;
+  label: string;
+  Icon: React.FC<{ size?: number; className?: string }>;
+}[] = [
+  { id: 'overview', shortcut: 1, label: '首页', Icon: IconNavOverview },
+  { id: 'accounts', shortcut: 2, label: '账号', Icon: IconNavAccounts },
+  { id: 'models', shortcut: 3, label: '模型', Icon: IconNavModels },
+  { id: 'network', shortcut: 4, label: '设置', Icon: IconNavSettings },
+  { id: 'diagnostics', shortcut: 5, label: '诊断', Icon: IconNavDiagnostics },
+];
+
+const THEME_OPTIONS: { value: ThemePreference; short: string; label: string }[] = [
+  { value: 'light', short: '浅色', label: '浅色模式' },
+  { value: 'dark', short: '深色', label: '深色模式' },
+  { value: 'system', short: '自动', label: '跟随系统' },
 ];
 
 export const App: React.FC = () => {
+  const {
+    preference: themePref,
+    resolved: resolvedTheme,
+    setPreference: setThemePref,
+    cyclePreference: cycleThemePref,
+  } = useMineralTheme();
   const [page, setPage] = useState<PageId>('overview');
   const [data, setData] = useState<BootstrapPayload | null>(null);
   const [bootError, setBootError] = useState('');
@@ -103,7 +135,11 @@ export const App: React.FC = () => {
       setUpdateStatus(res.result.serviceStatus.update);
     }
     const st = res.result.serviceStatus.service_state || res.result.serviceStatus.state;
-    const active = st === 'running' || st === 'network_recovering' || st === 'runtime_recovering' || st === 'reauth_required';
+    const active =
+      st === 'running' ||
+      st === 'network_recovering' ||
+      st === 'runtime_recovering' ||
+      st === 'reauth_required';
     if (active) {
       await Promise.all([loadModels(), loadHistory()]);
     } else {
@@ -197,7 +233,11 @@ export const App: React.FC = () => {
         return;
       }
 
-      if (evt.type === 'service_state_changed' || evt.type === 'account_state_changed' || evt.type === 'config_changed') {
+      if (
+        evt.type === 'service_state_changed' ||
+        evt.type === 'account_state_changed' ||
+        evt.type === 'config_changed'
+      ) {
         triggerGleam();
         void refreshAll();
         return;
@@ -206,9 +246,7 @@ export const App: React.FC = () => {
       if (evt.type === 'queue_state_changed') {
         const q = evt.payload as BootstrapPayload['serviceStatus']['queue'];
         setData((prev) =>
-          prev
-            ? { ...prev, serviceStatus: { ...prev.serviceStatus, queue: q } }
-            : prev
+          prev ? { ...prev, serviceStatus: { ...prev.serviceStatus, queue: q } } : prev
         );
         if (pageRef.current === 'diagnostics') void loadHistory();
         return;
@@ -221,10 +259,28 @@ export const App: React.FC = () => {
     return unsub;
   }, [loadHistory, refreshAll, triggerGleam]);
 
-  // Keyboard shortcuts Alt+1..5
+  const handleSelectTheme = useCallback(
+    (next: ThemePreference) => {
+      setThemePref(next);
+      triggerGleam();
+    },
+    [setThemePref, triggerGleam]
+  );
+
+  const handleCycleTheme = useCallback(() => {
+    cycleThemePref();
+    triggerGleam();
+  }, [cycleThemePref, triggerGleam]);
+
+  // Keyboard shortcuts Alt+1..5 (pages) and Alt+T (cycle theme)
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
       if (!ev.altKey) return;
+      if (ev.key === 't' || ev.key === 'T') {
+        ev.preventDefault();
+        handleCycleTheme();
+        return;
+      }
       const idx = Number(ev.key) - 1;
       if (idx >= 0 && idx < NAV_ITEMS.length) {
         ev.preventDefault();
@@ -233,7 +289,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [handleCycleTheme]);
 
   if (!data) {
     return (
@@ -260,7 +316,12 @@ export const App: React.FC = () => {
               <div className="mb-banner mb-banner--error" style={{ textAlign: 'left' }}>
                 {bootError}
               </div>
-              <button type="button" className="mb-btn mb-btn--sm" disabled={busy} onClick={() => void refreshAll()}>
+              <button
+                type="button"
+                className="mb-btn mb-btn--primary mb-btn--sm"
+                disabled={busy}
+                onClick={() => void refreshAll()}
+              >
                 重新连接
               </button>
             </>
@@ -277,16 +338,27 @@ export const App: React.FC = () => {
   const isServerPlugin = data.hostCapabilities?.kind === 'st-server-plugin';
   const supportsAppUpdater = data.hostCapabilities ? data.hostCapabilities.supportsAppUpdater : true;
   const brandMeta = isServerPlugin
-    ? `ST 服务端插件 · ${data.hostCapabilities?.platformId || data.hostCapabilities?.osLabel || 'plugin'}`
-    : `v${data.version} · 本机中继`;
+    ? `酒馆插件版 · v${data.version}`
+    : `桌面版 · v${data.version}`;
+
+  const themeLabel = themePreferenceLabel(themePref, resolvedTheme);
+  const currentThemeIcon =
+    themePref === 'light' ? (
+      <IconSun size={14} />
+    ) : themePref === 'dark' ? (
+      <IconMoon size={14} />
+    ) : (
+      <IconThemeAuto size={14} />
+    );
+  const currentThemeShort = themePref === 'light' ? '浅色' : themePref === 'dark' ? '深色' : '自动';
 
   return (
     <div className="mb-shell">
-      {/* Left Monolith Navigation Spine */}
+      {/* Left Material 3 Navigation Drawer / Rail / Mobile Bars */}
       <aside className="mb-spine" aria-label="主导航">
         <div className="mb-brand">
           <div className="mb-brand-mark">
-            <BionicGlyph id="brandMark" size={28} gleamKey={gleamKey} />
+            <BionicGlyph id="brandMark" size={30} gleamKey={gleamKey} />
           </div>
           <div className="mb-brand-copy">
             <div className="mb-brand-title">AIS 本地伴侣</div>
@@ -294,31 +366,46 @@ export const App: React.FC = () => {
               {brandMeta}
             </div>
           </div>
+          <div className="mb-brand-status-mobile">
+            <StatusBadge label={svcMeta.label} tone={svcMeta.tone} />
+          </div>
+          <button
+            type="button"
+            className="mb-brand-theme-btn"
+            aria-label={`切换主题，当前：${themeLabel}`}
+            title={`外观主题：${themeLabel}（Alt+T）`}
+            onClick={handleCycleTheme}
+          >
+            {currentThemeIcon}
+            <span>{currentThemeShort}</span>
+          </button>
         </div>
 
         <nav className="mb-nav">
-          {NAV_ITEMS.map((item) => {
+          {NAV_ITEMS.map(({ id, shortcut, label, Icon }) => {
             let badge: { text: string; tone?: 'warn' | 'error' } | null = null;
-            if (item.id === 'accounts') {
+            if (id === 'accounts') {
               if (hasReauth) badge = { text: '重登', tone: 'error' };
               else if (data.accounts.length > 0) badge = { text: String(data.accounts.length) };
-            } else if (item.id === 'models' && models.length > 0) {
+            } else if (id === 'models' && models.length > 0) {
               badge = { text: String(models.filter((m) => !m.hidden).length) };
-            } else if (item.id === 'diagnostics' && supportsAppUpdater && updateStatus?.info?.update_available) {
+            } else if (id === 'diagnostics' && supportsAppUpdater && updateStatus?.info?.update_available) {
               badge = { text: '新版', tone: 'warn' };
             }
 
             return (
               <button
-                key={item.id}
+                key={id}
                 type="button"
                 className="mb-nav-item"
-                aria-current={page === item.id ? 'page' : undefined}
-                title={`${item.index} ${item.label} (Alt+${Number(item.index)})`}
-                onClick={() => setPage(item.id)}
+                aria-current={page === id ? 'page' : undefined}
+                title={`${label} (Alt+${shortcut})`}
+                onClick={() => setPage(id)}
               >
-                <span className="mb-nav-index">{item.index}</span>
-                <span className="mb-nav-label">{item.label}</span>
+                <span className="mb-nav-icon">
+                  <Icon size={18} />
+                </span>
+                <span className="mb-nav-label">{label}</span>
                 {badge && (
                   <span className={`mb-nav-badge ${badge.tone ? `mb-nav-badge--${badge.tone}` : ''}`}>
                     {badge.text}
@@ -336,17 +423,45 @@ export const App: React.FC = () => {
           <div className="mb-spine-endpoint" title={endpoint}>
             {endpoint.replace(/^http:\/\//, '')}
           </div>
-          <div className="mb-spine-motto">LIFE ROOTS · MATTER HOLDS</div>
+          <div className="mb-theme-rocker" role="group" aria-label="外观主题">
+            {THEME_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                className="mb-theme-opt"
+                aria-pressed={themePref === opt.value}
+                title={`${opt.label} (Alt+T)`}
+                onClick={() => handleSelectTheme(opt.value)}
+              >
+                {opt.value === 'light' ? (
+                  <IconSun size={13} />
+                ) : opt.value === 'dark' ? (
+                  <IconMoon size={13} />
+                ) : (
+                  <IconThemeAuto size={13} />
+                )}
+                <span>{opt.short}</span>
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            className="mb-theme-cycle-compact"
+            aria-label={`切换主题，当前：${themeLabel}`}
+            title={`外观主题：${themeLabel}（Alt+T）`}
+            onClick={handleCycleTheme}
+          >
+            {currentThemeIcon}
+          </button>
         </div>
       </aside>
 
-      {/* Monolithic Workspace */}
+      {/* Main Workspace */}
       <main className="mb-main">
         <div className="mb-scroll">
           {page === 'overview' && (
             <OverviewPage
               data={data}
-              gleamKey={gleamKey}
               busy={busy}
               onRefreshAll={refreshAll}
               onNavigate={setPage}
@@ -357,7 +472,6 @@ export const App: React.FC = () => {
           {page === 'accounts' && (
             <AccountsPage
               data={data}
-              gleamKey={gleamKey}
               onRefreshAll={refreshAll}
               onNotify={notify}
               onGleam={triggerGleam}
@@ -367,7 +481,6 @@ export const App: React.FC = () => {
             <ModelsPage
               data={data}
               models={models}
-              gleamKey={gleamKey}
               onReloadModels={loadModels}
               onModelsUpdated={setModels}
               onNotify={notify}
@@ -377,7 +490,6 @@ export const App: React.FC = () => {
           {page === 'network' && (
             <NetworkPage
               data={data}
-              gleamKey={gleamKey}
               onRefreshAll={refreshAll}
               onNotify={notify}
               onGleam={triggerGleam}
@@ -389,7 +501,6 @@ export const App: React.FC = () => {
               health={health}
               history={history}
               updateStatus={updateStatus}
-              gleamKey={gleamKey}
               onRefreshDiagnostics={refreshDiagnostics}
               onRefreshHistory={loadHistory}
               onUpdateStatusChange={setUpdateStatus}
@@ -400,7 +511,7 @@ export const App: React.FC = () => {
         </div>
       </main>
 
-      {/* Transient Gleam Toast Rack */}
+      {/* Material 3 Snackbar Rack */}
       {toasts.length > 0 && (
         <div className="mb-toast-rack" aria-live="polite">
           {toasts.map((t) => (

@@ -6,45 +6,45 @@ export type StatusTone = 'ok' | 'warn' | 'error' | 'idle' | 'brand';
 export function serviceStateMeta(state: string): { label: string; tone: StatusTone; detail: string } {
   switch (state) {
     case 'running':
-      return { label: '运行正常', tone: 'ok', detail: '环回端点在线，正在接受同设备酒馆请求。' };
+      return { label: '运行中', tone: 'ok', detail: '服务已就绪，现在可以直接在酒馆里聊天。' };
     case 'starting':
-      return { label: '启动中', tone: 'warn', detail: '正在初始化 Go 核心与 SpiderMonkey WAA 运行时…' };
+      return { label: '启动中', tone: 'warn', detail: '正在启动本地服务，请稍候…' };
     case 'network_recovering':
-      return { label: '网络恢复中', tone: 'warn', detail: '检测到网络或代理变动，正在执行去抖动连接恢复。' };
+      return { label: '重连中', tone: 'warn', detail: '检测到网络变化，正在自动重新连接…' };
     case 'runtime_recovering':
-      return { label: '核心恢复中', tone: 'warn', detail: '工作进程正在退避重建，可随时点击停止取消。' };
+      return { label: '恢复中', tone: 'warn', detail: '服务正在自动恢复，可随时点击停止。' };
     case 'stopping':
-      return { label: '停止中', tone: 'warn', detail: '正在排空在途请求并安全回收引擎资源…' };
+      return { label: '停止中', tone: 'warn', detail: '正在等待当前对话结束并停止服务…' };
     case 'reauth_required':
-      return { label: '需要重认证', tone: 'error', detail: '上游会话过期或受限，已暂停重试。请重新导入 Cookie 或切换账户。' };
+      return { label: '需重新登录', tone: 'error', detail: 'Google 账号登录已过期或受限，请重新导入 Cookie 或切换其他账号。' };
     case 'fatal_error':
     case 'failed':
-      return { label: '启动故障', tone: 'error', detail: '发生不可自动恢复的异常，请查看诊断并处理端口或配置问题。' };
+      return { label: '启动失败', tone: 'error', detail: '服务启动失败，请前往「诊断」查看原因或检查端口设置。' };
     case 'stopped':
-      return { label: '已停止', tone: 'idle', detail: '本地服务已停止，点击启动服务即可恢复连接。' };
+      return { label: '已停止', tone: 'idle', detail: '服务已停止，点击「启动服务」即可重新连接酒馆。' };
     default:
-      return { label: '未启动', tone: 'idle', detail: '导入本人 Google AI Studio 凭据后启动服务即可接入酒馆。' };
+      return { label: '未启动', tone: 'idle', detail: '导入 Google AI Studio 账号后，点击「启动服务」即可连接酒馆。' };
   }
 }
 
 export function accountStateMeta(state: string): { label: string; tone: StatusTone } {
   switch (state) {
     case 'online_ready':
-      return { label: '在线就绪', tone: 'ok' };
+      return { label: '正常', tone: 'ok' };
     case 'mock_ready':
-      return { label: '虚拟就绪', tone: 'brand' };
+      return { label: '测试模式', tone: 'brand' };
     case 'verifying':
-      return { label: '验证中', tone: 'warn' };
+      return { label: '检查中', tone: 'warn' };
     case 'saved':
     case 'stored_offline':
     case 'unverified':
-      return { label: '已加密保存', tone: 'idle' };
+      return { label: '已保存', tone: 'idle' };
     case 'expired':
-      return { label: '会话失效', tone: 'error' };
+      return { label: '登录过期', tone: 'error' };
     case 'restricted':
-      return { label: '访问受限', tone: 'error' };
+      return { label: '账号受限', tone: 'error' };
     case 'rate_limited':
-      return { label: '上游限流', tone: 'warn' };
+      return { label: '请求频繁', tone: 'warn' };
     case 'network_error':
       return { label: '网络异常', tone: 'warn' };
     case 'runtime_error':
@@ -53,32 +53,50 @@ export function accountStateMeta(state: string): { label: string; tone: StatusTo
     case 'unsynced':
       return { label: '状态异常', tone: 'error' };
     default:
-      return { label: '未配置', tone: 'idle' };
+      return { label: '未添加', tone: 'idle' };
   }
 }
 
-export function healthValueMeta(val: string): { label: string; tone: StatusTone } {
+export function healthValueMeta(val: string): { label: string; tone: StatusTone; text: string } {
   const v = (val || '').toLowerCase();
   if (v === 'ok' || v === 'healthy' || v === 'online_ready' || v === 'ready') {
-    return { label: v === 'online_ready' ? '在线就绪' : '正常', tone: 'ok' };
+    return {
+      label: v === 'online_ready' ? '已登录' : '正常',
+      tone: 'ok',
+      text: v === 'online_ready' ? '账号连接正常' : '工作正常',
+    };
   }
-  if (v === 'assumed_ready') return { label: '假定就绪', tone: 'brand' };
+  if (v === 'assumed_ready') return { label: '待确认', tone: 'brand', text: '暂定可用' };
   if (v.includes('recover') || v === 'verifying' || v === 'degraded' || v === 'rate_limited' || v === 'saved') {
-    return { label: v === 'saved' ? '待验证' : '恢复/验证中', tone: 'warn' };
+    return {
+      label: v === 'saved' ? '待检查' : '恢复中',
+      tone: 'warn',
+      text: v === 'saved' ? '启动服务后将自动验证' : '正在自动恢复',
+    };
   }
   if (v === 'stopped' || v === 'not_started' || v === 'empty' || v === 'idle' || v === '') {
-    return { label: '未激活', tone: 'idle' };
+    return { label: '未开启', tone: 'idle', text: '尚未启动' };
   }
-  return { label: val, tone: 'error' };
+  return { label: '异常', tone: 'error', text: val };
+}
+
+export function proxyModeLabel(mode?: string): string {
+  switch ((mode || 'system').toLowerCase()) {
+    case 'system': return '跟随系统';
+    case 'direct': return '直连网络';
+    case 'http': return 'HTTP 代理';
+    case 'socks5': return 'SOCKS5 代理';
+    default: return mode || '跟随系统';
+  }
 }
 
 export function envSourceLabel(source: string): string {
   switch (source) {
-    case 'egress': return '出口探测';
-    case 'host': return '宿主透传';
-    case 'os': return '系统地区';
-    case 'fallback': return '安全兜底';
-    default: return source || '未知';
+    case 'egress': return '自动识别';
+    case 'host': return '本机同步';
+    case 'os': return '跟随系统';
+    case 'fallback': return '默认地区';
+    default: return source || '自动识别';
   }
 }
 
@@ -88,9 +106,9 @@ export function formatDurationMs(ms?: number): string {
   const h = Math.floor(totalSec / 3600);
   const m = Math.floor((totalSec % 3600) / 60);
   const s = totalSec % 60;
-  if (h > 0) return `${h}h ${m}m`;
-  if (m > 0) return `${m}m ${s}s`;
-  return `${s}s`;
+  if (h > 0) return `${h} 小时 ${m} 分`;
+  if (m > 0) return `${m} 分 ${s} 秒`;
+  return `${s} 秒`;
 }
 
 export function formatTime(ts?: number): string {
@@ -103,8 +121,8 @@ export function formatTime(ts?: number): string {
 export function formatBytes(bytes?: number): string {
   if (!bytes || bytes <= 0) return '0 B';
   if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 export const StatusBadge: React.FC<{ label: string; tone: StatusTone; title?: string }> = ({
@@ -166,7 +184,7 @@ export const Modal: React.FC<{
           <button
             type="button"
             className="mb-btn mb-btn--ghost mb-btn--sm"
-            aria-label="关闭对话框"
+            aria-label="关闭窗口"
             onClick={onClose}
           >
             <IconClose size={13} />

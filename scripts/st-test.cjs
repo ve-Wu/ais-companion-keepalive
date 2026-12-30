@@ -72,8 +72,8 @@ async function test() {
         }
         await act(extensionDrawer);
         await act(panel.locator('summary'));
-        const detect = panel.getByRole('button', { name:'检测服务' });
-        const configure = panel.getByRole('button', { name:'配置本地连接' });
+        const detect = panel.getByRole('button', { name:'刷新状态' });
+        const configure = panel.getByRole('button', { name:'一键填入连接' });
         const state = panel.getByRole('status');
         await act(detect);
         await state.filter({ hasText:/伴侣已运行|伴侣已在线就绪/ }).waitFor();

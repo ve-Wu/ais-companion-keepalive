@@ -1,14 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { host } from '../bridge/host';
 import type { BootstrapPayload, ModelRecord } from '../bridge/types';
-import { BionicGlyph } from '../components/BionicGlyph';
 import { IconRefresh, IconSearch } from '../components/Icons';
 import { MechanicalSwitch, StatusBadge, type StatusTone } from '../components/Primitives';
 
 interface ModelsPageProps {
   data: BootstrapPayload;
   models: ModelRecord[];
-  gleamKey: number;
   onReloadModels: () => Promise<void>;
   onModelsUpdated: (next: ModelRecord[]) => void;
   onNotify: (msg: string, tone?: 'brand' | 'ok' | 'error') => void;
@@ -27,13 +25,13 @@ function modelStatusMeta(rec: ModelRecord, nowMs: number): { label: string; tone
     case 'available':
       return { label: '可用', tone: 'ok' };
     case 'unverified':
-      return { label: '待首次验证', tone: 'brand' };
+      return { label: '待使用', tone: 'brand' };
     case 'rate_limited':
-      return { label: cooldownSec > 0 ? `限流冷却 ${cooldownSec}s` : '限流', tone: 'warn' };
+      return { label: cooldownSec > 0 ? `冷却中 ${cooldownSec}s` : '暂时限流', tone: 'warn' };
     case 'temporarily_unavailable':
       return { label: cooldownSec > 0 ? `暂不可用 ${cooldownSec}s` : '暂不可用', tone: 'warn' };
     case 'permission_denied':
-      return { label: '权限拒绝', tone: 'error' };
+      return { label: '无权使用', tone: 'error' };
     case 'retired':
       return { label: '已下线', tone: 'idle' };
     default:
@@ -44,7 +42,6 @@ function modelStatusMeta(rec: ModelRecord, nowMs: number): { label: string; tone
 export const ModelsPage: React.FC<ModelsPageProps> = ({
   data,
   models,
-  gleamKey,
   onReloadModels,
   onModelsUpdated,
   onNotify,
@@ -93,7 +90,7 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
     const acctId = rec.account_id || activeAccount?.id || '';
     const res = await host.setModelHidden(acctId, rec.id, !nextVisible);
     if (!res.ok) {
-      onNotify(res.error || '更新模型显示状态失败。', 'error');
+      onNotify(res.error || '更新显示状态失败。', 'error');
       return;
     }
     if (Array.isArray(res.result?.models)) {
@@ -102,12 +99,12 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
       await onReloadModels();
     }
     onGleam();
-    onNotify(`${rec.id} ${nextVisible ? '已在 /v1/models 显示' : '已从 /v1/models 隐藏'}。`, 'ok');
+    onNotify(`${rec.display_name || rec.id} ${nextVisible ? '已显示在酒馆列表中' : '已从酒馆列表中隐藏'}。`, 'ok');
   };
 
   const handleRefreshCatalog = async () => {
     if (!isRunningLike) {
-      onNotify('请先启动本地服务后刷新模型目录。', 'error');
+      onNotify('请先在「首页」启动服务后再刷新列表。', 'error');
       return;
     }
     setBusy(true);
@@ -116,9 +113,9 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
     setBusy(false);
     if (res.ok) {
       onGleam();
-      onNotify('已触发模型目录刷新，请稍候片刻查看最新列表。', 'ok');
+      onNotify('正在刷新模型列表，请稍候。', 'ok');
     } else {
-      onNotify(res.error || '刷新模型目录失败。', 'error');
+      onNotify(res.error || '刷新失败。', 'error');
     }
   };
 
@@ -131,61 +128,57 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
       if (Array.isArray(res.result)) onModelsUpdated(res.result);
       else await onReloadModels();
       onGleam();
-      onNotify(includeHidden ? '已重置全部模型状态并取消隐藏。' : '已重置模型限流与异常状态。', 'ok');
+      onNotify(includeHidden ? '已恢复显示全部模型。' : '已解除模型冷却状态。', 'ok');
     } else {
-      onNotify(res.error || '重置模型状态失败。', 'error');
+      onNotify(res.error || '操作失败。', 'error');
     }
   };
 
   return (
     <div>
       <header className="mb-masthead">
-        <div className="mb-masthead-copy">
-          <div className="mb-eyebrow">
-            <span>03</span>
-            <span className="mb-eyebrow-sep">//</span>
-            <span>放射花萼</span>
-            <span className="mb-eyebrow-sep">·</span>
-            <span className="mb-eyebrow-sub">
-              {activeAccount ? activeAccount.displayName : '无活动账户'} · 可见 {visibleCount} / 共 {models.length}
+        <div className="mb-masthead-top">
+          <div className="mb-masthead-title-row">
+            <h1 className="mb-page-title">模型列表</h1>
+            <span className="mb-version-pill">
+              显示 {visibleCount} / 共 {models.length}
             </span>
           </div>
-          <h1 className="mb-page-title">模型可用性矩阵</h1>
-          <p className="mb-page-subtitle">
-            控制同设备酒馆通过 /v1/models 拉取到的可见模型目录，实时查看单模型限流冷却与能力标记。
-          </p>
-          <div className="mb-masthead-actions">
-            <button
-              type="button"
-              className="mb-btn mb-btn--primary"
-              disabled={!isRunningLike || busy}
-              onClick={() => void handleRefreshCatalog()}
-            >
-              <IconRefresh size={14} />
-              <span>刷新模型目录</span>
-            </button>
+          {activeAccount && (
+            <span className="mb-section-note">当前账号：{activeAccount.displayName}</span>
+          )}
+        </div>
+        <p className="mb-page-subtitle">
+          开关控制哪些模型会出现在酒馆下拉列表中，同时可查看是否支持识图、思考等功能。
+        </p>
+        <div className="mb-masthead-actions">
+          <button
+            type="button"
+            className="mb-btn mb-btn--primary"
+            disabled={!isRunningLike || busy}
+            onClick={() => void handleRefreshCatalog()}
+          >
+            <IconRefresh size={15} />
+            <span>刷新列表</span>
+          </button>
+          <button
+            type="button"
+            className="mb-btn mb-btn--ghost"
+            disabled={!isRunningLike || busy || models.length === 0}
+            onClick={() => void handleResetStates(false)}
+          >
+            解除冷却
+          </button>
+          {hiddenCount > 0 && (
             <button
               type="button"
               className="mb-btn mb-btn--ghost"
-              disabled={!isRunningLike || busy || models.length === 0}
-              onClick={() => void handleResetStates(false)}
+              disabled={!isRunningLike || busy}
+              onClick={() => void handleResetStates(true)}
             >
-              重置冷却状态
+              全部显示 ({hiddenCount})
             </button>
-            {hiddenCount > 0 && (
-              <button
-                type="button"
-                className="mb-btn mb-btn--ghost"
-                disabled={!isRunningLike || busy}
-                onClick={() => void handleResetStates(true)}
-              >
-                全部恢复显示 ({hiddenCount})
-              </button>
-            )}
-          </div>
-        </div>
-        <div className="mb-masthead-glyph">
-          <BionicGlyph id="models" size={96} gleamKey={gleamKey} />
+          )}
         </div>
       </header>
 
@@ -195,7 +188,7 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
             <span
               style={{
                 position: 'absolute',
-                left: 10,
+                left: 14,
                 top: '50%',
                 transform: 'translateY(-50%)',
                 color: 'var(--mb-ink-muted)',
@@ -203,25 +196,25 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
                 display: 'flex',
               }}
             >
-              <IconSearch size={14} />
+              <IconSearch size={15} />
             </span>
             <input
               type="search"
-              className="mb-input mb-input--mono"
-              style={{ paddingLeft: 32 }}
-              placeholder="筛选模型 ID 或名称…"
+              className="mb-input"
+              style={{ paddingLeft: 38, borderRadius: 9999 }}
+              placeholder="搜索模型名称…"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
           </div>
 
-          <div className="mb-segment" role="group" aria-label="模型状态筛选">
+          <div className="mb-segment" role="group" aria-label="模型筛选">
             {(
               [
                 ['all', `全部 (${models.length})`],
-                ['visible', `可见 (${visibleCount})`],
+                ['visible', `已显示 (${visibleCount})`],
                 ['hidden', `已隐藏 (${hiddenCount})`],
-                ['degraded', '限流/异常'],
+                ['degraded', '不可用'],
               ] as [FilterKey, string][]
             ).map(([k, label]) => (
               <button
@@ -239,29 +232,29 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
 
         {!isRunningLike ? (
           <div className="mb-empty">
-            <div style={{ color: 'var(--mb-ink-primary)', fontWeight: 500 }}>本地服务尚未启动</div>
-            <div style={{ fontSize: 12.5 }}>请先在「01 枢纽」启动服务，待活动账户验证完成后自动拉取真实模型列表。</div>
+            <div style={{ color: 'var(--mb-ink-primary)', fontWeight: 500 }}>服务尚未启动</div>
+            <div style={{ fontSize: 13 }}>请先在「首页」启动服务，账号连接成功后会自动加载模型列表。</div>
           </div>
         ) : filtered.length === 0 ? (
           <div className="mb-empty">
             <div style={{ color: 'var(--mb-ink-primary)', fontWeight: 500 }}>
-              {models.length === 0 ? '暂无在线模型记录' : '没有符合当前筛选条件的模型'}
+              {models.length === 0 ? '暂无可用模型' : '没有找到匹配的模型'}
             </div>
-            <div style={{ fontSize: 12.5 }}>
+            <div style={{ fontSize: 13 }}>
               {models.length === 0
-                ? '确认已导入有效的 Google AI Studio 账户并完成验证；若仅离线调试，酒馆可直接使用 ais-offline。'
-                : '尝试清空搜索关键词或切换筛选标签。'}
+                ? '请确认已在「账号」页导入有效的 Google AI Studio 登录信息。'
+                : '试试清空搜索词或切换上方筛选标签。'}
             </div>
           </div>
         ) : (
           <div className="mb-table-wrap">
-            <table className="mb-table">
+            <table className="mb-table mb-table--models">
               <thead>
                 <tr>
-                  <th>模型标识 / 名称</th>
-                  <th>能力标记</th>
-                  <th>实时状态</th>
-                  <th style={{ textAlign: 'right' }}>酒馆可见</th>
+                  <th>模型</th>
+                  <th>支持功能</th>
+                  <th>状态</th>
+                  <th style={{ textAlign: 'right' }}>在酒馆显示</th>
                 </tr>
               </thead>
               <tbody>
@@ -270,39 +263,41 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
                   const caps = m.capabilities ?? {};
                   return (
                     <tr key={m.id}>
-                      <td>
-                        <div className="mb-mono" style={{ color: 'var(--mb-ink-primary)', fontWeight: 500 }}>
-                          {m.id}
+                      <td className="mb-model-cell-name">
+                        <div style={{ color: 'var(--mb-ink-primary)', fontWeight: 500 }}>
+                          {m.display_name || m.id}
                         </div>
                         {m.display_name && m.display_name !== m.id && (
-                          <div className="mb-muted" style={{ fontSize: 11.5, marginTop: 2 }}>
-                            {m.display_name}
+                          <div className="mb-mono mb-muted" style={{ fontSize: 11.5, marginTop: 2 }}>
+                            {m.id}
                           </div>
                         )}
                         {m.last_error && (
-                          <div style={{ fontSize: 11, color: 'var(--mb-status-error-text)', marginTop: 2 }}>
+                          <div style={{ fontSize: 11.5, color: 'var(--mb-status-error-text)', marginTop: 2 }}>
                             {m.last_error}
                           </div>
                         )}
                       </td>
-                      <td>
-                        <div className="mb-row" style={{ gap: 4 }}>
-                          {caps.tools && <span className="mb-tag">Tools</span>}
-                          {caps.thinking && <span className="mb-tag mb-tag--brand">Thinking</span>}
-                          {caps.vision && <span className="mb-tag">Vision</span>}
+                      <td className="mb-model-cell-caps">
+                        <div className="mb-row" style={{ gap: 5 }}>
+                          {caps.vision && <span className="mb-tag">识图</span>}
+                          {caps.thinking && <span className="mb-tag mb-tag--brand">思考</span>}
+                          {caps.tools && <span className="mb-tag">工具</span>}
                           {(caps.structured_output || caps.json_mode) && <span className="mb-tag">JSON</span>}
-                          {!caps.tools && !caps.thinking && !caps.vision && !caps.structured_output && !caps.json_mode && (
-                            <span className="mb-muted">—</span>
-                          )}
+                          {!caps.tools &&
+                            !caps.thinking &&
+                            !caps.vision &&
+                            !caps.structured_output &&
+                            !caps.json_mode && <span className="mb-muted">基础对话</span>}
                         </div>
                       </td>
-                      <td>
+                      <td className="mb-model-cell-status">
                         <StatusBadge label={st.label} tone={st.tone} />
                       </td>
-                      <td style={{ textAlign: 'right' }}>
+                      <td className="mb-model-cell-toggle" style={{ textAlign: 'right' }}>
                         <MechanicalSwitch
                           checked={!m.hidden}
-                          label={`切换 ${m.id} 在酒馆中的可见性`}
+                          label={`切换 ${m.display_name || m.id} 在酒馆中的显示`}
                           onChange={(next) => void handleToggleVisible(m, next)}
                         />
                       </td>

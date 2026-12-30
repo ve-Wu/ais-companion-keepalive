@@ -1,13 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { host } from '../bridge/host';
 import type { BootstrapPayload, PluginKeepaliveSettings } from '../bridge/types';
-import { BionicGlyph } from '../components/BionicGlyph';
 import { IconCheck, IconGlobe, IconRefresh } from '../components/Icons';
 import { MechanicalSwitch, StatusBadge } from '../components/Primitives';
 
 interface NetworkPageProps {
   data: BootstrapPayload;
-  gleamKey: number;
   onRefreshAll: () => Promise<void>;
   onNotify: (msg: string, tone?: 'brand' | 'ok' | 'error') => void;
   onGleam: () => void;
@@ -21,21 +19,20 @@ const PROXY_MODES: { value: string; label: string }[] = [
 ];
 
 const IDLE_SLEEP_OPTIONS: { value: number; label: string }[] = [
-  { value: 0, label: '关闭 (0)' },
+  { value: 0, label: '关闭' },
   { value: 15, label: '15 分钟' },
   { value: 30, label: '30 分钟' },
   { value: 60, label: '60 分钟' },
 ];
 
 const WAKELOCK_MODE_OPTIONS: { value: 'auto' | 'always' | 'off'; label: string }[] = [
-  { value: 'auto', label: '自动按需 (auto)' },
-  { value: 'always', label: '常驻 (always)' },
-  { value: 'off', label: '关闭 (off)' },
+  { value: 'auto', label: '按需开启' },
+  { value: 'always', label: '始终保持' },
+  { value: 'off', label: '关闭' },
 ];
 
 export const NetworkPage: React.FC<NetworkPageProps> = ({
   data,
-  gleamKey,
   onRefreshAll,
   onNotify,
   onGleam,
@@ -47,12 +44,13 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
   const [proxyMode, setProxyMode] = useState(data.proxy.mode || 'system');
   const [proxyScheme, setProxyScheme] = useState(data.proxy.scheme || 'http');
   const [proxyHost, setProxyHost] = useState(data.proxy.host || '');
-  const [proxyPort, setProxyPort] = useState(data.proxy.port && data.proxy.port > 0 ? String(data.proxy.port) : '');
+  const [proxyPort, setProxyPort] = useState(
+    data.proxy.port && data.proxy.port > 0 ? String(data.proxy.port) : ''
+  );
   const [proxyUser, setProxyUser] = useState('');
   const [proxyPass, setProxyPass] = useState('');
   const [authEdited, setAuthEdited] = useState(false);
 
-  const isPlugin = data.hostCapabilities?.kind === 'st-server-plugin';
   const supportsTray = data.hostCapabilities ? data.hostCapabilities.supportsTray : true;
   const keepalive = data.hostCapabilities?.keepalive ?? null;
   const wakeLockStatus = keepalive?.wakeLockStatus;
@@ -82,7 +80,9 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
     setMinTray(data.appSettings.minimizeToTray);
     setCloseTray(data.appSettings.closeToTray);
     setAutoStart(data.appSettings.autoStartEnabled);
-    setAutoService(data.hostCapabilities?.keepalive?.autoStartService ?? data.appSettings.autoStartService);
+    setAutoService(
+      data.hostCapabilities?.keepalive?.autoStartService ?? data.appSettings.autoStartService
+    );
   }, [data.appSettings, data.hostCapabilities?.keepalive?.autoStartService]);
 
   useEffect(() => {
@@ -120,15 +120,15 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
     const nextQueue = Number.parseInt(queueMax.trim(), 10);
     const nextTimeout = Number.parseInt(queueTimeout.trim(), 10);
     if (!Number.isInteger(nextPort) || nextPort < 1024 || nextPort > 65535) {
-      onNotify('监听端口必须是 1024 到 65535 之间的整数。', 'error');
+      onNotify('端口号必须在 1024 到 65535 之间。', 'error');
       return;
     }
     if (!Number.isInteger(nextQueue) || nextQueue < 0 || nextQueue > 32) {
-      onNotify('队列容量必须在 0 到 32 之间。', 'error');
+      onNotify('最大排队条数必须在 0 到 32 之间。', 'error');
       return;
     }
     if (!Number.isInteger(nextTimeout) || nextTimeout < 1 || nextTimeout > 300) {
-      onNotify('排队超时必须在 1 到 300 秒之间。', 'error');
+      onNotify('排队等待上限必须在 1 到 300 秒之间。', 'error');
       return;
     }
 
@@ -140,16 +140,16 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
         onNotify(pRes.error || '端口切换失败（可能已被占用），已保留原端口。', 'error');
         return;
       }
-      onNotify(`本地端点已热切换为 http://127.0.0.1:${nextPort}/v1，请在酒馆同步更新地址。`, 'ok');
+      onNotify(`端口已改为 ${nextPort}，请在酒馆同步修改接口地址。`, 'ok');
     }
     const qRes = await host.updateScheduler(nextQueue, nextTimeout);
     setSaving(false);
     if (!qRes.ok) {
-      onNotify(qRes.error || '保存调度队列配置失败。', 'error');
+      onNotify(qRes.error || '保存排队设置失败。', 'error');
       return;
     }
     onGleam();
-    onNotify('本地监听与 FIFO 队列配置已生效。', 'ok');
+    onNotify('端口与排队设置已保存。', 'ok');
     await onRefreshAll();
   };
 
@@ -159,11 +159,11 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
     const res = await host.testProxy(buildProxyPayload());
     setTestingProxy(false);
     if (res.ok) {
-      const msg = res.result?.message || '代理连通性测试通过。';
+      const msg = res.result?.message || '网络连接正常。';
       setProxyTestMsg({ ok: res.result?.ok !== false, text: msg });
       onGleam();
     } else {
-      setProxyTestMsg({ ok: false, text: res.error || '请先启动本地服务后再测试代理连接。' });
+      setProxyTestMsg({ ok: false, text: res.error || '请先启动服务后再测试代理。' });
     }
   };
 
@@ -172,13 +172,13 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
     const res = await host.updateProxy(buildProxyPayload(), false);
     setSaving(false);
     if (!res.ok) {
-      onNotify(res.error || '代理配置无效或无法应用。', 'error');
+      onNotify(res.error || '代理填写有误，请检查地址和端口。', 'error');
       return;
     }
     setAuthEdited(false);
     setProxyPass('');
     onGleam();
-    onNotify('上游代理配置已加密保存并应用。', 'ok');
+    onNotify('网络代理已保存并生效。', 'ok');
     await onRefreshAll();
   };
 
@@ -189,15 +189,20 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
     if (res.ok) {
       setProxyTestMsg(null);
       onGleam();
-      onNotify('已恢复为默认跟随系统代理模式。', 'ok');
+      onNotify('已恢复为跟随系统代理。', 'ok');
       await onRefreshAll();
     } else {
-      onNotify(res.error || '恢复默认代理失败。', 'error');
+      onNotify(res.error || '恢复默认失败。', 'error');
     }
   };
 
   const handleToggleBg = async (
-    patch: Partial<{ minimizeToTray: boolean; closeToTray: boolean; autoStartEnabled: boolean; autoStartService: boolean }>
+    patch: Partial<{
+      minimizeToTray: boolean;
+      closeToTray: boolean;
+      autoStartEnabled: boolean;
+      autoStartService: boolean;
+    }>
   ) => {
     const next = {
       minimizeToTray: patch.minimizeToTray ?? minTray,
@@ -211,11 +216,11 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
     setAutoService(next.autoStartService);
     const res = await host.updateBackground(next);
     if (!res.ok) {
-      onNotify(res.error || '更新桌面后台设置失败。', 'error');
+      onNotify(res.error || '保存设置失败。', 'error');
       await onRefreshAll();
     } else {
       onGleam();
-      onNotify('桌面托盘与自启设置已保存。', 'ok');
+      onNotify('设置已保存。', 'ok');
     }
   };
 
@@ -227,7 +232,7 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
 
     const res = await host.updatePluginKeepalive(patch);
     if (!res.ok) {
-      onNotify(res.error || '更新服务托管与保活设置失败。', 'error');
+      onNotify(res.error || '保存后台设置失败。', 'error');
       await onRefreshAll();
       return;
     }
@@ -238,57 +243,42 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
       setWakeLockMode(res.result.wakeLockMode || 'auto');
     }
     onGleam();
-    onNotify('服务托管与移动端保活设置已保存。', 'ok');
+    onNotify('后台运行与省电设置已保存。', 'ok');
     await onRefreshAll();
   };
 
   return (
     <div>
       <header className="mb-masthead">
-        <div className="mb-masthead-copy">
-          <div className="mb-eyebrow">
-            <span>04</span>
-            <span className="mb-eyebrow-sep">//</span>
-            <span>导管拓扑</span>
-            <span className="mb-eyebrow-sep">·</span>
-            <span className="mb-eyebrow-sub">
-              {supportsTray ? '环回监听 · 代理 · 调度队列' : '环回监听 · 代理 · 托管与保活'}
-            </span>
-          </div>
-          <h1 className="mb-page-title">{supportsTray ? '网络与桌面设置' : '网络与保活设置'}</h1>
-          <p className="mb-page-subtitle">
-            {supportsTray
-              ? '配置严格环回监听端口、有界 FIFO 调度队列、加密上游代理以及 Windows 托盘与开机自启行为。'
-              : '配置严格环回监听端口、有界 FIFO 调度队列、AES-256-GCM 加密上游代理以及服务托管与移动端保活策略。'}
-          </p>
+        <div className="mb-masthead-top">
+          <h1 className="mb-page-title">设置</h1>
         </div>
-        <div className="mb-masthead-glyph">
-          <BionicGlyph id="network" size={96} gleamKey={gleamKey} />
-        </div>
+        <p className="mb-page-subtitle">
+          {supportsTray
+            ? '调整本地端口、网络代理以及桌面托盘与开机自启选项。'
+            : '调整本地端口、网络代理以及后台运行与省电策略。'}
+        </p>
       </header>
 
-      {/* Section 1: Loopback Port & FIFO Queue */}
+      {/* Section 1: Port & Queue */}
       <section className="mb-section">
         <div className="mb-section-head">
-          <div className="mb-section-title-group">
-            <span className="mb-section-code">04.A</span>
-            <h2 className="mb-section-title">环回监听与请求队列</h2>
-          </div>
+          <h2 className="mb-section-title">端口与排队</h2>
           <button
             type="button"
             className="mb-btn mb-btn--primary mb-btn--sm"
             disabled={saving}
             onClick={() => void handleSaveServiceAndQueue()}
           >
-            <IconCheck size={13} />
-            <span>应用监听与队列</span>
+            <IconCheck size={14} />
+            <span>保存设置</span>
           </button>
         </div>
 
         <div className="mb-grid-3">
           <div className="mb-cell mb-field">
             <label className="mb-label" htmlFor="cfg-port">
-              <span>本地监听端口</span>
+              <span>本地端口</span>
               <span className="mb-label-hint">1024–65535</span>
             </label>
             <input
@@ -300,14 +290,14 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
               value={port}
               onChange={(e) => setPort(e.target.value)}
             />
-            <span className="mb-muted" style={{ fontSize: 11.5 }}>
-              仅绑定 127.0.0.1，支持运行中热切换与失败回滚。
+            <span className="mb-muted" style={{ fontSize: 12 }}>
+              仅限本机访问，修改后请在酒馆同步更新地址。
             </span>
           </div>
 
           <div className="mb-cell mb-field">
             <label className="mb-label" htmlFor="cfg-queue-max">
-              <span>FIFO 排队容量</span>
+              <span>最大排队条数</span>
               <span className="mb-label-hint">0–32</span>
             </label>
             <input
@@ -319,14 +309,14 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
               value={queueMax}
               onChange={(e) => setQueueMax(e.target.value)}
             />
-            <span className="mb-muted" style={{ fontSize: 11.5 }}>
-              超出容量的并发请求将快速返回 429 queue_full。
+            <span className="mb-muted" style={{ fontSize: 12 }}>
+              同时发多条消息时的排队上限，超出后直接提示繁忙。
             </span>
           </div>
 
           <div className="mb-cell mb-field">
             <label className="mb-label" htmlFor="cfg-queue-timeout">
-              <span>排队等待超时（秒）</span>
+              <span>排队等待上限（秒）</span>
               <span className="mb-label-hint">1–300s</span>
             </label>
             <input
@@ -338,20 +328,17 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
               value={queueTimeout}
               onChange={(e) => setQueueTimeout(e.target.value)}
             />
-            <span className="mb-muted" style={{ fontSize: 11.5 }}>
-              防止酒馆长等待卡死，超时自动返回 504。
+            <span className="mb-muted" style={{ fontSize: 12 }}>
+              排队超过该时间自动取消，避免酒馆一直转圈。
             </span>
           </div>
         </div>
       </section>
 
-      {/* Section 2: Upstream Proxy */}
+      {/* Section 2: Network Proxy */}
       <section className="mb-section">
         <div className="mb-section-head">
-          <div className="mb-section-title-group">
-            <span className="mb-section-code">04.B</span>
-            <h2 className="mb-section-title">上游代理配置</h2>
-          </div>
+          <h2 className="mb-section-title">网络代理</h2>
           <div className="mb-row">
             <button
               type="button"
@@ -359,8 +346,8 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
               disabled={testingProxy || saving}
               onClick={() => void handleTestProxy()}
             >
-              <IconGlobe size={13} />
-              <span>{testingProxy ? '探测中…' : '测试代理'}</span>
+              <IconGlobe size={14} />
+              <span>{testingProxy ? '测试中…' : '测试连接'}</span>
             </button>
             <button
               type="button"
@@ -368,7 +355,7 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
               disabled={saving}
               onClick={() => void handleResetProxy()}
             >
-              <IconRefresh size={13} />
+              <IconRefresh size={14} />
               <span>恢复默认</span>
             </button>
             <button
@@ -377,7 +364,7 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
               disabled={saving}
               onClick={() => void handleSaveProxy()}
             >
-              <IconCheck size={13} />
+              <IconCheck size={14} />
               <span>保存代理</span>
             </button>
           </div>
@@ -385,7 +372,7 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
 
         <div className="mb-col" style={{ gap: 14 }}>
           <div className="mb-field">
-            <span className="mb-label">代理模式</span>
+            <span className="mb-label">连接方式</span>
             <div className="mb-segment" role="group" aria-label="代理模式">
               {PROXY_MODES.map((m) => (
                 <button
@@ -408,7 +395,9 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
           {isCustomProxy ? (
             <div className="mb-grid-2">
               <div className="mb-cell mb-field">
-                <label className="mb-label" htmlFor="cfg-proxy-scheme">代理协议</label>
+                <label className="mb-label" htmlFor="cfg-proxy-scheme">
+                  协议类型
+                </label>
                 <select
                   id="cfg-proxy-scheme"
                   className="mb-select mb-input--mono"
@@ -416,14 +405,16 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
                   disabled={proxyMode === 'socks5'}
                   onChange={(e) => setProxyScheme(e.target.value)}
                 >
-                  <option value="http">http</option>
-                  <option value="https">https</option>
-                  <option value="socks5">socks5</option>
+                  <option value="http">HTTP</option>
+                  <option value="https">HTTPS</option>
+                  <option value="socks5">SOCKS5</option>
                 </select>
               </div>
 
               <div className="mb-cell mb-field">
-                <label className="mb-label" htmlFor="cfg-proxy-host">主机与端口</label>
+                <label className="mb-label" htmlFor="cfg-proxy-host">
+                  代理地址与端口
+                </label>
                 <div className="mb-row" style={{ flexWrap: 'nowrap' }}>
                   <input
                     id="cfg-proxy-host"
@@ -448,15 +439,15 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
 
               <div className="mb-cell mb-field">
                 <label className="mb-label" htmlFor="cfg-proxy-user">
-                  <span>代理用户名（可选）</span>
+                  <span>用户名（可选）</span>
                   {data.proxy.has_auth && !authEdited && (
-                    <span className="mb-label-hint">已加密留存</span>
+                    <span className="mb-label-hint">已保存</span>
                   )}
                 </label>
                 <input
                   id="cfg-proxy-user"
                   className="mb-input"
-                  placeholder={data.proxy.has_auth && !authEdited ? '留空保持已保存凭据' : '无认证可留空'}
+                  placeholder={data.proxy.has_auth && !authEdited ? '留空保持原账号' : '不需要验证可留空'}
                   value={proxyUser}
                   onChange={(e) => {
                     setProxyUser(e.target.value);
@@ -467,13 +458,13 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
 
               <div className="mb-cell mb-field">
                 <label className="mb-label" htmlFor="cfg-proxy-pass">
-                  {isPlugin ? '代理密码（AES-256-GCM 加密）' : '代理密码（DPAPI 加密）'}
+                  密码（可选）
                 </label>
                 <input
                   id="cfg-proxy-pass"
                   type="password"
                   className="mb-input"
-                  placeholder={data.proxy.has_auth && !authEdited ? '••••••••（留空不变）' : '无认证可留空'}
+                  placeholder={data.proxy.has_auth && !authEdited ? '••••••••（留空不变）' : '不需要验证可留空'}
                   value={proxyPass}
                   onChange={(e) => {
                     setProxyPass(e.target.value);
@@ -484,13 +475,9 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
             </div>
           ) : (
             <div className="mb-banner">
-              {isPlugin
-                ? proxyMode === 'system'
-                  ? '当前自动读取系统/环境变量代理（TUN 模式直通，支持代理软件切换与出口地区自愈）。'
-                  : '当前使用直连模式，忽略系统/环境变量代理设置。'
-                : proxyMode === 'system'
-                  ? '当前自动读取 Windows 系统代理（支持 TUN 与代理软件切换，出口地区变化时自动自愈）。'
-                  : '当前使用直连模式，忽略 Windows 系统代理设置。'}
+              {proxyMode === 'system'
+                ? '自动跟随系统代理设置（支持 Clash / TUN 等常见代理工具，切换节点后自动重连）。'
+                : '直接连接网络，不使用系统代理。'}
             </div>
           )}
 
@@ -502,45 +489,42 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
         </div>
       </section>
 
-      {/* Section 3: Windows Desktop Tray & Autostart OR ST Plugin Keepalive */}
+      {/* Section 3: Desktop Tray OR Plugin Background & Battery */}
       {supportsTray ? (
         <section className="mb-section">
           <div className="mb-section-head">
-            <div className="mb-section-title-group">
-              <span className="mb-section-code">04.C</span>
-              <h2 className="mb-section-title">Windows 系统托盘与启动行为</h2>
-            </div>
+            <h2 className="mb-section-title">桌面托盘与开机自启</h2>
           </div>
 
-          <div>
+          <div className="mb-card">
             <div className="mb-switch-row">
               <div className="mb-switch-copy">
-                <span className="mb-switch-title">最小化时隐藏到系统托盘</span>
-                <span className="mb-switch-desc">点击最小化按钮后收起到通知区域，双击托盘图标可恢复主窗口。</span>
+                <span className="mb-switch-title">最小化时收起到右下角托盘</span>
+                <span className="mb-switch-desc">点击最小化后隐藏到任务栏托盘，双击图标可重新打开窗口。</span>
               </div>
               <MechanicalSwitch
                 checked={minTray}
-                label="最小化时隐藏到系统托盘"
+                label="最小化时收起到右下角托盘"
                 onChange={(v) => void handleToggleBg({ minimizeToTray: v })}
               />
             </div>
 
             <div className="mb-switch-row">
               <div className="mb-switch-copy">
-                <span className="mb-switch-title">关闭窗口时保持后台服务运行</span>
-                <span className="mb-switch-desc">点击窗口关闭按钮仅隐藏到托盘，不影响酒馆长时聊天；右键托盘可完全退出。</span>
+                <span className="mb-switch-title">点关闭按钮时继续在后台运行</span>
+                <span className="mb-switch-desc">关闭窗口不会中断酒馆聊天；右键托盘图标可彻底退出。</span>
               </div>
               <MechanicalSwitch
                 checked={closeTray}
-                label="关闭窗口时保持后台服务运行"
+                label="点关闭按钮时继续在后台运行"
                 onChange={(v) => void handleToggleBg({ closeToTray: v })}
               />
             </div>
 
             <div className="mb-switch-row">
               <div className="mb-switch-copy">
-                <span className="mb-switch-title">登录 Windows 时自动启动（当前用户）</span>
-                <span className="mb-switch-desc">写入当前用户 HKCU 启动项，无需管理员权限。</span>
+                <span className="mb-switch-title">开机自动启动</span>
+                <span className="mb-switch-desc">登录 Windows 时自动启动，无需管理员权限。</span>
               </div>
               <MechanicalSwitch
                 checked={autoStart}
@@ -551,12 +535,12 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
 
             <div className="mb-switch-row">
               <div className="mb-switch-copy">
-                <span className="mb-switch-title">开机自启后自动运行本地服务</span>
-                <span className="mb-switch-desc">随系统自启拉起后立即自动启动 127.0.0.1 环回服务并恢复活动账户。</span>
+                <span className="mb-switch-title">软件打开后自动启动服务</span>
+                <span className="mb-switch-desc">随开机自启后自动开启本地连接并恢复上次使用的账号。</span>
               </div>
               <MechanicalSwitch
                 checked={autoService}
-                label="开机启动后自动运行本地服务"
+                label="软件打开后自动启动服务"
                 onChange={(v) => void handleToggleBg({ autoStartService: v })}
               />
             </div>
@@ -565,48 +549,45 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
       ) : (
         <section className="mb-section">
           <div className="mb-section-head">
-            <div className="mb-section-title-group">
-              <span className="mb-section-code">04.C</span>
-              <h2 className="mb-section-title">服务托管与移动端保活</h2>
-            </div>
+            <h2 className="mb-section-title">后台运行与省电</h2>
             <StatusBadge
               label={
                 wakeLockSupported
                   ? wakeLockStatus?.held
-                    ? 'WakeLock 已持有'
-                    : '已检测到 termux-wake-lock'
-                  : '未检测到 termux-wake-lock'
+                    ? '防休眠锁已生效'
+                    : '支持防休眠锁'
+                  : '当前环境无需防休眠锁'
               }
               tone={wakeLockSupported ? (wakeLockStatus?.held ? 'ok' : 'brand') : 'idle'}
             />
           </div>
 
           <div className="mb-col" style={{ gap: 14 }}>
-            <div>
+            <div className="mb-card">
               <div className="mb-switch-row">
                 <div className="mb-switch-copy">
-                  <span className="mb-switch-title">随 SillyTavern 启动自动运行服务</span>
+                  <span className="mb-switch-title">随酒馆启动自动开启服务</span>
                   <span className="mb-switch-desc">
-                    SillyTavern 启动并加载插件后在后台非阻塞拉起核心引擎（需已安装对应平台引擎）。
+                    打开 SillyTavern 时在后台自动启动，无需每次手动点开始。
                   </span>
                 </div>
                 <MechanicalSwitch
                   checked={autoService}
-                  label="随 SillyTavern 启动自动运行服务"
+                  label="随酒馆启动自动开启服务"
                   onChange={(v) => void handleUpdateKeepalive({ autoStartService: v })}
                 />
               </div>
 
               <div className="mb-switch-row">
                 <div className="mb-switch-copy">
-                  <span className="mb-switch-title">请求自动懒唤醒（防后台被杀断联）</span>
+                  <span className="mb-switch-title">发消息时自动唤醒</span>
                   <span className="mb-switch-desc">
-                    当核心引擎休眠或被手机系统回收退出后，酒馆发来已认证请求时自动唤醒并无缝转发。
+                    服务休眠或被手机系统清理后，酒馆发来新消息时自动重启并继续回复。
                   </span>
                 </div>
                 <MechanicalSwitch
                   checked={lazyWake}
-                  label="请求自动懒唤醒（防后台被杀断联）"
+                  label="发消息时自动唤醒"
                   onChange={(v) => void handleUpdateKeepalive({ lazyWakeEnabled: v })}
                 />
               </div>
@@ -615,10 +596,10 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
             <div className="mb-grid-2">
               <div className="mb-cell mb-field">
                 <div className="mb-label">
-                  <span>空闲自动休眠释放内存</span>
+                  <span>闲置自动休眠（省内存）</span>
                   <span className="mb-label-hint">{idleSleep > 0 ? `${idleSleep} 分钟` : '已关闭'}</span>
                 </div>
-                <div className="mb-segment" role="group" aria-label="空闲自动休眠释放内存">
+                <div className="mb-segment" role="group" aria-label="闲置自动休眠">
                   {IDLE_SLEEP_OPTIONS.map((opt) => (
                     <button
                       key={opt.value}
@@ -631,19 +612,19 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
                     </button>
                   ))}
                 </div>
-                <span className="mb-muted" style={{ fontSize: 11.5 }}>
-                  无活跃请求超过设定时长后自动停止核心进程释放内存，仅保留轻量环回网关监听。
+                <span className="mb-muted" style={{ fontSize: 12 }}>
+                  长时间不聊天时自动休眠以释放内存，下次发消息时再自动唤醒。
                 </span>
               </div>
 
               <div className="mb-cell mb-field">
                 <div className="mb-label">
-                  <span>Termux WakeLock 策略</span>
+                  <span>手机防休眠模式（仅 Termux）</span>
                   <span className="mb-label-hint">
-                    {wakeLockSupported ? 'termux-wake-lock 可用' : '仅 Termux 生效'}
+                    {wakeLockSupported ? '可用' : '仅手机端生效'}
                   </span>
                 </div>
-                <div className="mb-segment" role="group" aria-label="Termux WakeLock 策略">
+                <div className="mb-segment" role="group" aria-label="手机防休眠模式">
                   {WAKELOCK_MODE_OPTIONS.map((opt) => (
                     <button
                       key={opt.value}
@@ -656,12 +637,12 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
                     </button>
                   ))}
                 </div>
-                <span className="mb-muted" style={{ fontSize: 11.5 }}>
+                <span className="mb-muted" style={{ fontSize: 12 }}>
                   {wakeLockSupported
-                    ? `已检测到 termux-wake-lock${wakeLockStatus?.held ? `（当前已持有，活跃请求 ${wakeLockStatus.activeRequests}）` : '（当前空闲未持有）'}。`
+                    ? `防休眠功能可用${wakeLockStatus?.held ? `（当前生效中，处理 ${wakeLockStatus.activeRequests} 条对话）` : '（当前空闲）'}。`
                     : isTermux
-                      ? '当前为 Termux 环境，但未检测到 termux-wake-lock 命令（安装 termux-api 后生效，当前保存不会报错）。'
-                      : `当前平台（${data.hostCapabilities?.osLabel || data.hostCapabilities?.platformId || '非 Termux'}）未检测到 termux-wake-lock，仅在 Android Termux 生效（当前为只读兼容提示，不影响运行）。`}
+                      ? '检测到 Termux 环境，安装 termux-api 后即可开启防锁屏休眠。'
+                      : `当前在 ${data.hostCapabilities?.osLabel || '电脑端'} 运行，无需手机防休眠锁。`}
                 </span>
               </div>
             </div>

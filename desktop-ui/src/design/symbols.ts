@@ -16,113 +16,57 @@ export interface BionicSymbolSpec {
 export const BIONIC_SYMBOLS: Record<string, BionicSymbolSpec> = {
   "brandMark": {
     "id": "brandMark",
-    "title": "AIS Monolith Bloom",
+    "title": "AIS Companion",
     "viewBox": "0 0 48 48",
     "elements": [
       {
-        "tag": "polygon",
+        "tag": "rect",
         "attrs": {
-          "points": "14,4 34,4 44,14 44,34 34,44 14,44 4,34 4,14",
+          "x": "2",
+          "y": "2",
+          "width": "44",
+          "height": "44",
+          "rx": "12",
+          "fill": "var(--mb-brand-primary, #0B57D0)"
+        }
+      },
+      {
+        "tag": "circle",
+        "attrs": {
+          "cx": "24",
+          "cy": "24",
+          "r": "13.5",
           "fill": "none",
-          "stroke": "currentColor",
-          "stroke-width": "1.5",
+          "stroke": "var(--mb-ink-on-brand, #FFFFFF)",
+          "stroke-width": "1.6",
+          "opacity": "0.35"
+        }
+      },
+      {
+        "tag": "path",
+        "attrs": {
+          "d": "M24 12 C24.6 18.8 29.2 23.4 36 24 C29.2 24.6 24.6 29.2 24 36 C23.4 29.2 18.8 24.6 12 24 C18.8 23.4 23.4 18.8 24 12 Z",
+          "fill": "var(--mb-ink-on-brand, #FFFFFF)"
+        }
+      },
+      {
+        "tag": "circle",
+        "attrs": {
+          "cx": "34.5",
+          "cy": "13.5",
+          "r": "2.6",
+          "fill": "var(--mb-ink-on-brand, #FFFFFF)",
+          "opacity": "0.88"
+        }
+      },
+      {
+        "tag": "circle",
+        "attrs": {
+          "cx": "13.5",
+          "cy": "34.5",
+          "r": "2.1",
+          "fill": "var(--mb-ink-on-brand, #FFFFFF)",
           "opacity": "0.75"
-        }
-      },
-      {
-        "tag": "path",
-        "attrs": {
-          "d": "M24 39V22",
-          "fill": "none",
-          "stroke": "currentColor",
-          "stroke-width": "1.6"
-        }
-      },
-      {
-        "tag": "path",
-        "attrs": {
-          "d": "M24 27L14 19V13",
-          "fill": "none",
-          "stroke": "currentColor",
-          "stroke-width": "1.5"
-        }
-      },
-      {
-        "tag": "path",
-        "attrs": {
-          "d": "M24 27L34 19V13",
-          "fill": "none",
-          "stroke": "currentColor",
-          "stroke-width": "1.5"
-        }
-      },
-      {
-        "tag": "path",
-        "attrs": {
-          "d": "M24 22L24 11",
-          "fill": "none",
-          "stroke": "var(--mb-brand-highlight, #B39ACB)",
-          "stroke-width": "1.6"
-        }
-      },
-      {
-        "tag": "circle",
-        "attrs": {
-          "cx": "24",
-          "cy": "22",
-          "r": "6.5",
-          "fill": "none",
-          "stroke": "var(--mb-brand-primary, #74518F)",
-          "stroke-width": "1.1",
-          "stroke-dasharray": "3 3"
-        }
-      },
-      {
-        "tag": "polygon",
-        "attrs": {
-          "points": "24,18 28,22 24,26 20,22",
-          "fill": "var(--mb-brand-primary, #74518F)",
-          "stroke": "var(--mb-brand-highlight, #B39ACB)",
-          "stroke-width": "1.2"
-        }
-      },
-      {
-        "tag": "circle",
-        "attrs": {
-          "cx": "24",
-          "cy": "10",
-          "r": "2.4",
-          "fill": "var(--mb-brand-highlight, #B39ACB)"
-        }
-      },
-      {
-        "tag": "circle",
-        "attrs": {
-          "cx": "14",
-          "cy": "12",
-          "r": "2.1",
-          "fill": "currentColor"
-        }
-      },
-      {
-        "tag": "circle",
-        "attrs": {
-          "cx": "34",
-          "cy": "12",
-          "r": "2.1",
-          "fill": "currentColor"
-        }
-      },
-      {
-        "tag": "line",
-        "attrs": {
-          "x1": "19",
-          "y1": "39",
-          "x2": "29",
-          "y2": "39",
-          "stroke": "currentColor",
-          "stroke-width": "1.5",
-          "opacity": "0.8"
         }
       }
     ]
@@ -233,7 +177,7 @@ export const BIONIC_SYMBOLS: Record<string, BionicSymbolSpec> = {
           "cx": "60",
           "cy": "60",
           "r": "3",
-          "fill": "#E7E3E8"
+          "fill": "var(--mb-glyph-core, #F8F5FA)"
         }
       },
       {
@@ -426,7 +370,7 @@ export const BIONIC_SYMBOLS: Record<string, BionicSymbolSpec> = {
           "cx": "88",
           "cy": "36",
           "r": "2.6",
-          "fill": "#E7E3E8"
+          "fill": "var(--mb-glyph-core, #F8F5FA)"
         }
       },
       {

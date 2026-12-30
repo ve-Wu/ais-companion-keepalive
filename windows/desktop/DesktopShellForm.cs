@@ -15,12 +15,16 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
+using Microsoft.Win32;
 
 namespace AisCompanion {
     internal sealed class DesktopShellForm : Form {
         private const string VirtualOrigin = "https://ais-ui.local/";
         private const string VirtualIndexUrl = "https://ais-ui.local/index.html";
-        private static readonly Color MonolithBg = Color.FromArgb(0x1C, 0x1B, 0x20);
+        private static readonly Color DarkMonolithBg = Color.FromArgb(0x13, 0x13, 0x14);
+        private static readonly Color DarkInkFg = Color.FromArgb(0xE3, 0xE3, 0xE3);
+        private static readonly Color LightMonolithBg = Color.FromArgb(0xFF, 0xFF, 0xFF);
+        private static readonly Color LightInkFg = Color.FromArgb(0x1F, 0x1F, 0x1F);
         private static readonly JsonSerializerOptions BridgeJson = new JsonSerializerOptions {
             Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
             IncludeFields = true,
@@ -60,6 +64,8 @@ namespace AisCompanion {
         private bool explicitExit;
         private int cleanupOnce;
         private bool webReady;
+        private bool isLightTheme;
+        private string themePreference = "system";
 
         internal DesktopShellForm(
             bool resumeService,
@@ -78,11 +84,14 @@ namespace AisCompanion {
                 Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
                 "AIS Companion");
 
+            themePreference = LoadSavedThemePreference();
+            isLightTheme = ResolveIsLightTheme(themePreference);
+
             Text = "AIS 本地伴侣";
             StartPosition = FormStartPosition.CenterScreen;
             AutoScaleMode = AutoScaleMode.None;
-            BackColor = MonolithBg;
-            ForeColor = Color.FromArgb(0xE7, 0xE3, 0xE8);
+            BackColor = isLightTheme ? LightMonolithBg : DarkMonolithBg;
+            ForeColor = isLightTheme ? LightInkFg : DarkInkFg;
             ApplyDpiScaledInitialBounds();
 
             LoadEmbeddedAssets();
@@ -94,9 +103,10 @@ namespace AisCompanion {
 
             webView = new WebView2 {
                 Dock = DockStyle.Fill,
-                DefaultBackgroundColor = MonolithBg,
+                DefaultBackgroundColor = isLightTheme ? LightMonolithBg : DarkMonolithBg,
             };
             Controls.Add(webView);
+            SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
 
             clearClipboardTimer = new System.Windows.Forms.Timer { Interval = 60000 };
             clearClipboardTimer.Tick += delegate { ClearPairingClipboard(); };
@@ -119,7 +129,7 @@ namespace AisCompanion {
 
         protected override void OnHandleCreated(EventArgs e) {
             base.OnHandleCreated(e);
-            ApplyDarkCeramicTitlebar();
+            ApplyCeramicTitlebar(isLightTheme);
             if (shutdownRequested && !IsDisposed) {
                 try { BeginInvoke((Action)ExplicitExit); } catch (InvalidOperationException) {}
             }
@@ -136,15 +146,79 @@ namespace AisCompanion {
             ClientSize = new Size(Math.Max(minW, targetW), Math.Max(minH, targetH));
         }
 
-        private void ApplyDarkCeramicTitlebar() {
+        private static bool DetectWindowsLightTheme() {
             try {
-                int dark = 1;
+                object val = Registry.GetValue(
+                    @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                    "AppsUseLightTheme",
+                    0);
+                if (val is int intVal) return intVal != 0;
+            } catch (Exception) {}
+            return false;
+        }
+
+        private string ThemeHintFilePath() {
+            return Path.Combine(dataDirectory, "ui-theme.txt");
+        }
+
+        private string LoadSavedThemePreference() {
+            try {
+                string path = ThemeHintFilePath();
+                if (File.Exists(path)) {
+                    string raw = (File.ReadAllText(path, Encoding.UTF8) ?? "").Trim().ToLowerInvariant();
+                    if (raw == "light" || raw == "dark" || raw == "system") return raw;
+                }
+            } catch (Exception) {}
+            return "system";
+        }
+
+        private void SaveThemePreference(string pref) {
+            try {
+                if (pref != "light" && pref != "dark" && pref != "system") pref = "system";
+                Directory.CreateDirectory(dataDirectory);
+                File.WriteAllText(ThemeHintFilePath(), pref, Encoding.UTF8);
+            } catch (Exception) {}
+        }
+
+        private static bool ResolveIsLightTheme(string pref) {
+            if (pref == "light") return true;
+            if (pref == "dark") return false;
+            return DetectWindowsLightTheme();
+        }
+
+        private void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e) {
+            if (e.Category != UserPreferenceCategory.General || IsDisposed) return;
+            if (!string.Equals(themePreference, "system", StringComparison.OrdinalIgnoreCase)) return;
+            bool nextLight = DetectWindowsLightTheme();
+            if (nextLight == isLightTheme) return;
+            try {
+                if (IsHandleCreated) BeginInvoke((Action)(() => ApplyThemeChrome(nextLight)));
+            } catch (InvalidOperationException) {}
+        }
+
+        private void ApplyThemeChrome(bool light) {
+            isLightTheme = light;
+            Color bg = light ? LightMonolithBg : DarkMonolithBg;
+            Color fg = light ? LightInkFg : DarkInkFg;
+            BackColor = bg;
+            ForeColor = fg;
+            if (webView != null && !webView.IsDisposed) {
+                try { webView.DefaultBackgroundColor = bg; } catch (Exception) {}
+            }
+            if (IsHandleCreated) {
+                ApplyCeramicTitlebar(light);
+            }
+        }
+
+        private void ApplyCeramicTitlebar(bool light) {
+            try {
+                int dark = light ? 0 : 1;
                 DwmSetWindowAttribute(Handle, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, ref dark, sizeof(int));
-                int captionBgr = 0x00201B1C; // #1C1B20 in COLORREF 0x00BBGGRR
+                int captionBgr = light ? 0x00F9F4F0 : 0x00201F1E; // #F0F4F9 (M3 Light Rail) vs #1E1F20 (M3 Dark Rail)
                 DwmSetWindowAttribute(Handle, 35 /* DWMWA_CAPTION_COLOR */, ref captionBgr, sizeof(int));
-                int textBgr = 0x00E8E3E7; // #E7E3E8
+                int textBgr = light ? 0x001F1F1F : 0x00E3E3E3; // #1F1F1F vs #E3E3E3
                 DwmSetWindowAttribute(Handle, 36 /* DWMWA_TEXT_COLOR */, ref textBgr, sizeof(int));
-                int borderBgr = 0x00393134; // #343139
+                int borderBgr = light ? 0x00C5C7C4 : 0x0043403C; // #C4C7C5 vs #3C4043
                 DwmSetWindowAttribute(Handle, 34 /* DWMWA_BORDER_COLOR */, ref borderBgr, sizeof(int));
             } catch (Exception) {}
         }
@@ -288,7 +362,18 @@ namespace AisCompanion {
             if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(action)) return;
             parameters = parameters ?? new Dictionary<string, object>();
 
-            // UI-thread-only native actions (File Picker / Clipboard)
+            // UI-thread-only native actions (Theme Sync / File Picker / Clipboard)
+            if (action == "ui.theme_changed") {
+                string pref = GetString(parameters, "preference", "system").Trim().ToLowerInvariant();
+                string resolved = GetString(parameters, "resolved", "").Trim().ToLowerInvariant();
+                if (pref == "light" || pref == "dark" || pref == "system") {
+                    themePreference = pref;
+                    SaveThemePreference(pref);
+                }
+                bool nextLight = resolved == "light" || (resolved != "dark" && ResolveIsLightTheme(themePreference));
+                ApplyThemeChrome(nextLight);
+                return;
+            }
             if (action == "accounts.import_file") {
                 HandleImportFileOnUiThread(id, parameters);
                 return;
@@ -856,7 +941,7 @@ namespace AisCompanion {
                 using (var g = Graphics.FromImage(bmp)) {
                     g.SmoothingMode = SmoothingMode.AntiAlias;
                     g.DrawIcon(baseAppIcon, new Rectangle(0, 0, 32, 32));
-                    using (var border = new SolidBrush(MonolithBg)) {
+                    using (var border = new SolidBrush(DarkMonolithBg)) {
                         g.FillEllipse(border, 19, 19, 12, 12);
                     }
                     using (var fill = new SolidBrush(dotColor)) {
@@ -939,6 +1024,7 @@ namespace AisCompanion {
 
         private void CleanupResources() {
             if (Interlocked.Exchange(ref cleanupOnce, 1) != 0) return;
+            try { SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged; } catch (Exception) {}
             try { controller.ControlEvent -= OnControllerEvent; } catch (Exception) {}
             try { controller.Dispose(); } catch (Exception) {}
             try { clearClipboardTimer?.Stop(); clearClipboardTimer?.Dispose(); } catch (Exception) {}

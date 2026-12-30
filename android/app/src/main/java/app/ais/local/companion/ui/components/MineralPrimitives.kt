@@ -5,18 +5,19 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
@@ -25,19 +26,53 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.ais.local.companion.ui.theme.MineralColors
 import app.ais.local.companion.ui.theme.MineralMetrics
+import app.ais.local.companion.ui.theme.MineralPalette
+import app.ais.local.companion.ui.theme.MineralTheme
+import app.ais.local.companion.ui.theme.MineralThemeMode
 
 enum class StatusTone { OK, WARN, ERROR, IDLE, BRAND }
 
 enum class CeramicButtonStyle { PRIMARY, SECONDARY, GHOST, DANGER }
 
-fun statusToneColors(tone: StatusTone): Triple<Color, Color, Color> = when (tone) {
-    StatusTone.OK -> Triple(MineralColors.StatusOkSurface, MineralColors.StatusOkText, MineralColors.StatusOk)
-    StatusTone.WARN -> Triple(MineralColors.StatusWarnSurface, MineralColors.StatusWarnText, MineralColors.StatusWarn)
-    StatusTone.ERROR -> Triple(MineralColors.StatusErrorSurface, MineralColors.StatusErrorText, MineralColors.StatusError)
-    StatusTone.BRAND -> Triple(MineralColors.BrandSurface, MineralColors.MistViolet300, MineralColors.MistViolet300)
-    StatusTone.IDLE -> Triple(MineralColors.StatusIdleSurface, MineralColors.StatusIdleText, MineralColors.StatusIdle)
+fun statusToneColors(tone: StatusTone, c: MineralPalette): Triple<Color, Color, Color> = when (tone) {
+    StatusTone.OK -> Triple(c.statusOkSurface, c.statusOkText, c.statusOk)
+    StatusTone.WARN -> Triple(c.statusWarnSurface, c.statusWarnText, c.statusWarn)
+    StatusTone.ERROR -> Triple(c.statusErrorSurface, c.statusErrorText, c.statusError)
+    StatusTone.BRAND -> Triple(c.brandSurface, c.brandPale, c.brandHighlight)
+    StatusTone.IDLE -> Triple(c.statusIdleSurface, c.statusIdleText, c.statusIdle)
+}
+
+@Composable
+fun ThemeCycleChip(
+    mode: MineralThemeMode,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+) {
+    val c = MineralTheme.colors
+    Row(
+        modifier = modifier
+            .defaultMinSize(minHeight = if (compact) 40.dp else 34.dp)
+            .clip(CircleShape)
+            .background(c.surfaceCeramicRaised)
+            .border(1.dp, c.groove, CircleShape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = if (compact) 10.dp else 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        ThemeModeGlyph(mode = mode, size = 15.dp, color = c.inkSecondary)
+        if (!compact) {
+            Text(
+                text = mode.shortLabel,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = c.inkPrimary,
+                maxLines = 1,
+            )
+        }
+    }
 }
 
 @Composable
@@ -46,26 +81,25 @@ fun StatusDiamondBadge(
     tone: StatusTone,
     modifier: Modifier = Modifier,
 ) {
-    val (bg, fg, dot) = statusToneColors(tone)
+    val c = MineralTheme.colors
+    val (bg, fg, dot) = statusToneColors(tone, c)
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(MineralMetrics.RadiusXs))
+            .clip(CircleShape)
             .background(bg)
-            .border(1.dp, dot.copy(alpha = 0.38f), RoundedCornerShape(MineralMetrics.RadiusXs))
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Box(
             modifier = Modifier
-                .size(6.dp)
-                .rotate(45f)
-                .background(dot, RoundedCornerShape(1.dp)),
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(dot),
         )
         Text(
             text = label,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 11.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
             color = fg,
             maxLines = 1,
@@ -82,67 +116,51 @@ fun MonolithEditorialHeader(
     subtitle: String,
     symbol: BionicSymbolId,
     gleamKey: Int = 0,
-    nodeAccent: Color = MineralColors.StatusOkText,
+    nodeAccent: Color = MineralTheme.colors.statusOkText,
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
+    val c = MineralTheme.colors
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 18.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 12.dp, bottom = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+            Text(
+                text = title,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = (-0.25).sp,
+                color = c.inkPrimary,
+            )
+            if (subTag.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(c.bgChannel)
+                        .padding(horizontal = 10.dp, vertical = 3.dp),
                 ) {
                     Text(
-                        text = "$index // $sectionName",
+                        text = subTag,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
-                        letterSpacing = 1.sp,
-                        color = MineralColors.MistViolet300,
+                        fontWeight = FontWeight.Medium,
+                        color = c.inkMuted,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    if (subTag.isNotEmpty()) {
-                        Text(
-                            text = "· $subTag",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.5.sp,
-                            color = MineralColors.Ash400,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
                 }
-                Text(
-                    text = title,
-                    fontSize = 25.sp,
-                    fontWeight = FontWeight.Normal,
-                    letterSpacing = (-0.4).sp,
-                    color = MineralColors.Bone100,
-                )
-                Text(
-                    text = subtitle,
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp,
-                    color = MineralColors.Ash400,
-                )
             }
-            BionicSymbolGlyph(
-                symbol = symbol,
-                size = 74.dp,
-                gleamKey = gleamKey,
-                nodeAccent = nodeAccent,
-            )
         }
-        HorizontalDivider(thickness = 1.dp, color = MineralColors.Etched)
+        Text(
+            text = subtitle,
+            fontSize = 13.5.sp,
+            lineHeight = 20.sp,
+            color = c.inkMuted,
+        )
     }
 }
 
@@ -152,33 +170,23 @@ fun MonolithSectionHeader(
     title: String,
     trailing: (@Composable () -> Unit)? = null,
 ) {
+    val c = MineralTheme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 18.dp, bottom = 10.dp),
+            .padding(top = 20.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        Text(
+            text = title,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Medium,
+            color = c.inkPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
-        ) {
-            Text(
-                text = code,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.5.sp,
-                color = MineralColors.Ash500,
-            )
-            Text(
-                text = title,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MineralColors.Bone100,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        )
         if (trailing != null) trailing()
     }
 }
@@ -192,37 +200,37 @@ fun CeramicButton(
     enabled: Boolean = true,
     compact: Boolean = false,
 ) {
+    val c = MineralTheme.colors
     val bg = when (style) {
-        CeramicButtonStyle.PRIMARY -> MineralColors.Sugilite600
-        CeramicButtonStyle.SECONDARY -> MineralColors.Ceramic700
+        CeramicButtonStyle.PRIMARY -> c.brandPrimary
+        CeramicButtonStyle.SECONDARY -> if (c.isDark) c.surfaceCeramicRaised else c.surfaceCeramicRaised
         CeramicButtonStyle.GHOST -> Color.Transparent
-        CeramicButtonStyle.DANGER -> MineralColors.StatusErrorSurface
+        CeramicButtonStyle.DANGER -> c.statusErrorSurface
     }
     val fg = when (style) {
-        CeramicButtonStyle.PRIMARY -> MineralColors.Bone100
-        CeramicButtonStyle.SECONDARY -> MineralColors.Bone100
-        CeramicButtonStyle.GHOST -> MineralColors.Bone200
-        CeramicButtonStyle.DANGER -> MineralColors.StatusErrorText
+        CeramicButtonStyle.PRIMARY -> c.inkOnBrand
+        CeramicButtonStyle.SECONDARY -> c.inkPrimary
+        CeramicButtonStyle.GHOST -> c.inkSecondary
+        CeramicButtonStyle.DANGER -> c.statusErrorText
     }
-    val borderColor = when (style) {
-        CeramicButtonStyle.PRIMARY -> MineralColors.AccentRim
-        CeramicButtonStyle.SECONDARY -> MineralColors.Etched
-        CeramicButtonStyle.GHOST -> MineralColors.Groove
-        CeramicButtonStyle.DANGER -> MineralColors.StatusError.copy(alpha = 0.45f)
+    val border = when (style) {
+        CeramicButtonStyle.PRIMARY -> null
+        CeramicButtonStyle.SECONDARY -> BorderStroke(1.dp, if (enabled) c.etched else c.etched.copy(alpha = 0.4f))
+        CeramicButtonStyle.GHOST -> BorderStroke(1.dp, if (enabled) c.etched else c.etched.copy(alpha = 0.4f))
+        CeramicButtonStyle.DANGER -> null
     }
 
-    val shape = RoundedCornerShape(MineralMetrics.RadiusSm)
     Surface(
         modifier = modifier
-            .defaultMinSize(minHeight = if (compact) 40.dp else MineralMetrics.MinTouchTarget)
-            .clip(shape)
+            .defaultMinSize(minHeight = if (compact) 38.dp else 44.dp)
+            .clip(CircleShape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         color = if (enabled) bg else bg.copy(alpha = 0.42f),
-        shape = shape,
-        border = BorderStroke(1.dp, if (enabled) borderColor else borderColor.copy(alpha = 0.4f)),
+        shape = CircleShape,
+        border = border,
     ) {
         Box(
-            modifier = Modifier.padding(horizontal = if (compact) 12.dp else 16.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = if (compact) 14.dp else 20.dp, vertical = 8.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
@@ -245,15 +253,16 @@ fun RecessedSlot(
     muted: Boolean = false,
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
+    val c = MineralTheme.colors
     val shape = RoundedCornerShape(MineralMetrics.RadiusSm)
     Row(
         modifier = modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 48.dp)
             .clip(shape)
-            .background(MineralColors.Charcoal950)
-            .border(1.dp, MineralColors.Groove, shape)
-            .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+            .background(if (c.isDark) c.bgRecessed else c.surfaceCeramicRaised)
+            .border(1.dp, c.etched, shape)
+            .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -262,7 +271,7 @@ fun RecessedSlot(
             modifier = Modifier.weight(1f),
             fontFamily = if (monospace) FontFamily.Monospace else FontFamily.SansSerif,
             fontSize = 13.sp,
-            color = if (muted) MineralColors.Ash400 else MineralColors.Bone100,
+            color = if (muted) c.inkMuted else c.inkPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -278,38 +287,31 @@ fun EngravedBanner(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
 ) {
-    val (bg, fg, accent) = statusToneColors(tone)
-    val shape = RoundedCornerShape(MineralMetrics.RadiusSm)
+    val c = MineralTheme.colors
+    val (bg, fg, _) = statusToneColors(tone, c)
+    val shape = RoundedCornerShape(MineralMetrics.RadiusMd)
     Row(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
             .background(bg)
-            .border(1.dp, accent.copy(alpha = 0.34f), shape),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .width(3.dp)
-                .heightIn(min = 44.dp)
-                .background(accent),
-        )
         Text(
             text = text,
-            modifier = Modifier
-                .weight(1f)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            fontSize = 12.5.sp,
-            lineHeight = 18.sp,
+            modifier = Modifier.weight(1f),
+            fontSize = 13.sp,
+            lineHeight = 19.sp,
             color = fg,
         )
         if (actionLabel != null && onAction != null) {
             CeramicButton(
                 text = actionLabel,
                 onClick = onAction,
-                style = CeramicButtonStyle.GHOST,
+                style = CeramicButtonStyle.SECONDARY,
                 compact = true,
-                modifier = Modifier.padding(end = 8.dp),
             )
         }
     }
@@ -321,33 +323,20 @@ fun MechanicalSwitch(
     onCheckedChange: (Boolean) -> Unit,
     enabled: Boolean = true,
 ) {
-    val trackShape = RoundedCornerShape(3.dp)
-    val thumbShape = RoundedCornerShape(2.dp)
-    Box(
-        modifier = Modifier
-            .size(width = 48.dp, height = 48.dp)
-            .clickable(enabled = enabled, role = Role.Switch) { onCheckedChange(!checked) },
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(width = 42.dp, height = 24.dp)
-                .clip(trackShape)
-                .background(if (checked) MineralColors.Sugilite600.copy(alpha = 0.42f) else MineralColors.Charcoal950)
-                .border(1.dp, if (checked) MineralColors.MistViolet300 else MineralColors.Etched, trackShape)
-                .padding(3.dp),
-            contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(16.dp)
-                    .background(
-                        if (checked) MineralColors.MistViolet200 else MineralColors.Ash400,
-                        thumbShape,
-                    ),
-            )
-        }
-    }
+    val c = MineralTheme.colors
+    Switch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        enabled = enabled,
+        colors = SwitchDefaults.colors(
+            checkedThumbColor = c.switchThumbChecked,
+            checkedTrackColor = c.switchCheckedTrack,
+            checkedBorderColor = Color.Transparent,
+            uncheckedThumbColor = c.switchThumb,
+            uncheckedTrackColor = c.bgChannel,
+            uncheckedBorderColor = c.etched,
+        ),
+    )
 }
 
 @Composable
@@ -357,39 +346,33 @@ fun <T> SegmentedMineralBar(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val outer = RoundedCornerShape(MineralMetrics.RadiusSm)
+    val c = MineralTheme.colors
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(outer)
-            .background(MineralColors.Charcoal950)
-            .border(1.dp, MineralColors.Groove, outer)
+            .clip(CircleShape)
+            .background(if (c.isDark) c.bgChannel else c.bgChannel)
+            .border(1.dp, c.groove, CircleShape)
             .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         options.forEach { (value, label) ->
             val active = value == selected
-            val inner = RoundedCornerShape(3.dp)
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .defaultMinSize(minHeight = 40.dp)
-                    .clip(inner)
-                    .background(if (active) MineralColors.Ceramic700 else Color.Transparent)
-                    .border(
-                        width = 1.dp,
-                        color = if (active) MineralColors.AccentRim else Color.Transparent,
-                        shape = inner,
-                    )
+                    .defaultMinSize(minHeight = 38.dp)
+                    .clip(CircleShape)
+                    .background(if (active) c.brandSurface else Color.Transparent)
                     .clickable(role = Role.Tab) { onSelect(value) }
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = label,
-                    fontSize = 12.sp,
-                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (active) MineralColors.Bone100 else MineralColors.Ash400,
+                    fontSize = 12.5.sp,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (active) c.brandPale else c.inkSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -411,12 +394,13 @@ fun MineralTextField(
     visualTransformation: VisualTransformation = VisualTransformation.None,
     enabled: Boolean = true,
 ) {
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+    val c = MineralTheme.colors
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             text = label,
-            fontSize = 12.sp,
+            fontSize = 12.5.sp,
             fontWeight = FontWeight.Medium,
-            color = MineralColors.Bone200,
+            color = c.inkSecondary,
         )
         OutlinedTextField(
             value = value,
@@ -425,24 +409,24 @@ fun MineralTextField(
             enabled = enabled,
             singleLine = singleLine,
             placeholder = if (placeholder.isNotEmpty()) {
-                { Text(placeholder, fontSize = 13.sp, color = MineralColors.Ash500) }
+                { Text(placeholder, fontSize = 13.5.sp, color = c.inkMuted) }
             } else null,
             textStyle = androidx.compose.ui.text.TextStyle(
                 fontFamily = if (monospace) FontFamily.Monospace else FontFamily.SansSerif,
-                fontSize = 13.5.sp,
-                color = MineralColors.Bone100,
+                fontSize = 14.sp,
+                color = c.inkPrimary,
             ),
             keyboardOptions = keyboardOptions,
             visualTransformation = visualTransformation,
             shape = RoundedCornerShape(MineralMetrics.RadiusSm),
             colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = MineralColors.Charcoal950,
-                unfocusedContainerColor = MineralColors.Charcoal950,
-                disabledContainerColor = MineralColors.Charcoal950.copy(alpha = 0.5f),
-                focusedBorderColor = MineralColors.MistViolet300,
-                unfocusedBorderColor = MineralColors.Etched,
-                disabledBorderColor = MineralColors.Groove,
-                cursorColor = MineralColors.MistViolet300,
+                focusedContainerColor = if (c.isDark) c.bgRecessed else c.surfaceCeramicRaised,
+                unfocusedContainerColor = if (c.isDark) c.bgRecessed else c.surfaceCeramicRaised,
+                disabledContainerColor = c.bgChannel.copy(alpha = 0.5f),
+                focusedBorderColor = c.brandHighlight,
+                unfocusedBorderColor = c.etched,
+                disabledBorderColor = c.groove,
+                cursorColor = c.brandHighlight,
             ),
         )
     }
@@ -454,32 +438,28 @@ fun TechnicalTag(
     brand: Boolean = false,
     warn: Boolean = false,
 ) {
+    val c = MineralTheme.colors
     val bg = when {
-        warn -> MineralColors.StatusWarnSurface
-        brand -> MineralColors.BrandSurface
-        else -> MineralColors.Charcoal950
-    }
-    val border = when {
-        warn -> MineralColors.StatusWarn.copy(alpha = 0.36f)
-        brand -> MineralColors.AccentRim
-        else -> MineralColors.Groove
+        warn -> c.statusWarnSurface
+        brand -> c.brandSurface
+        else -> c.bgChannel
     }
     val fg = when {
-        warn -> MineralColors.StatusWarnText
-        brand -> MineralColors.MistViolet300
-        else -> MineralColors.Bone200
+        warn -> c.statusWarnText
+        brand -> c.brandPale
+        else -> c.inkSecondary
     }
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(MineralMetrics.RadiusXs))
             .background(bg)
-            .border(1.dp, border, RoundedCornerShape(MineralMetrics.RadiusXs))
-            .padding(horizontal = 6.dp, vertical = 2.dp),
+            .padding(horizontal = 8.dp, vertical = 3.dp),
     ) {
         Text(
             text = text,
             fontFamily = FontFamily.Monospace,
-            fontSize = 10.5.sp,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
             color = fg,
             maxLines = 1,
         )

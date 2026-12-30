@@ -1,36 +1,158 @@
-/* AIS Companion — SillyTavern Extension (Mineral Bloom Futurism · Host-Adaptive)
- * Strictly scoped to #ais-companion-settings to guarantee zero global CSS pollution.
+/* AIS Companion — SillyTavern Extension (Google Material 3 Edition)
+ * Dark: Material 3 Dark (#131314 / #1E1F20) · Light: Material 3 Light (#FFFFFF / #F0F4F9) · Auto: Host-Adaptive
+ * Strictly scoped to #ais-companion-settings & #ais_companion_port_input to guarantee zero global CSS pollution.
  */
 
 #ais-companion-settings {
-  --ais-sugilite: #74518F;
-  --ais-sugilite-hover: #8761A5;
-  --ais-mist: #B39ACB;
-  --ais-charcoal: #1C1B20;
-  --ais-ceramic: #2A2830;
-  --ais-ok: #4FA381;
-  --ais-warn: #D49B4B;
-  --ais-error: #C95B61;
-  --ais-idle: #7C7E8D;
-  --ais-host-text: var(--SmartThemeBodyColor, inherit);
-  --ais-host-border: var(--SmartThemeBorderColor, color-mix(in srgb, currentColor 22%, transparent));
-  --ais-host-surface: var(--SmartThemeBlurTintColor, color-mix(in srgb, var(--ais-charcoal) 82%, transparent));
-  --ais-ease: cubic-bezier(0.2, 0.9, 0.25, 1);
+  --ais-primary: #A8C7FA;
+  --ais-primary-hover: #C2D9FF;
+  --ais-primary-pressed: #8AB4F8;
+  --ais-primary-container: #004A77;
+  --ais-on-primary-container: #D3E3FD;
+  --ais-on-primary: #062E6F;
+  --ais-ok: #81C995;
+  --ais-ok-text: #81C995;
+  --ais-ok-bg: #143322;
+  --ais-warn: #FDD663;
+  --ais-warn-text: #FDD663;
+  --ais-warn-bg: #35280C;
+  --ais-error: #F2B8B5;
+  --ais-error-text: #F2B8B5;
+  --ais-error-bg: #411B19;
+  --ais-idle: #8E918F;
+  --ais-idle-text: #C4C7C5;
+  --ais-idle-bg: #282A2C;
+  --ais-panel-bg: color-mix(in srgb, var(--SmartThemeBlurTintColor, rgba(30, 31, 32, 0.92)) 90%, #1E1F20 10%);
+  --ais-panel-text: var(--SmartThemeBodyColor, #E3E3E3);
+  --ais-panel-muted: color-mix(in srgb, var(--ais-panel-text) 70%, transparent);
+  --ais-panel-border: var(--SmartThemeBorderColor, rgba(227, 227, 227, 0.14));
+  --ais-divider: color-mix(in srgb, currentColor 11%, transparent);
+  --ais-slot-bg: color-mix(in srgb, currentColor 6%, transparent);
+  --ais-slot-border: color-mix(in srgb, currentColor 15%, transparent);
+  --ais-btn-bg: color-mix(in srgb, currentColor 9%, transparent);
+  --ais-btn-hover: color-mix(in srgb, currentColor 15%, transparent);
+  --ais-btn-border: color-mix(in srgb, currentColor 18%, transparent);
+  --ais-focus-ring: rgba(168, 199, 250, 0.36);
+  --ais-gleam-ring: rgba(168, 199, 250, 0.42);
+  --ais-ease: cubic-bezier(0.2, 0, 0, 1);
 
   container-type: inline-size;
   container-name: ais-ext;
-  margin-block: 0.45rem;
-  border: 1px solid var(--ais-host-border);
-  border-left: 2.5px solid var(--ais-sugilite);
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--ais-host-surface) 92%, var(--ais-charcoal) 8%);
-  color: var(--ais-host-text);
+  margin-block: 0.5rem;
+  border: 1px solid var(--ais-panel-border);
+  border-radius: 16px;
+  background: var(--ais-panel-bg);
+  color: var(--ais-panel-text);
   overflow: hidden;
-  transition: border-color 140ms var(--ais-ease);
+  transition:
+    background-color 180ms var(--ais-ease),
+    border-color 160ms var(--ais-ease),
+    color 180ms var(--ais-ease);
 }
 
-#ais-companion-settings[open] {
-  border-left-color: var(--ais-mist);
+/* Host-Adaptive Light Mode: inherit light ST surfaces with Material 3 Light Blue tokens */
+#ais-companion-settings[data-theme="system"][data-resolved-theme="light"] {
+  color-scheme: light;
+  --ais-primary: #0B57D0;
+  --ais-primary-hover: #0842A0;
+  --ais-primary-pressed: #062E6F;
+  --ais-primary-container: #D3E3FD;
+  --ais-on-primary-container: #041E49;
+  --ais-on-primary: #FFFFFF;
+  --ais-ok: #1E8E3E;
+  --ais-ok-text: #137333;
+  --ais-ok-bg: #E6F4EA;
+  --ais-warn: #E37400;
+  --ais-warn-text: #8F4E00;
+  --ais-warn-bg: #FEF7E0;
+  --ais-error: #D93025;
+  --ais-error-text: #B3261E;
+  --ais-error-bg: #FCE8E6;
+  --ais-idle: #747775;
+  --ais-idle-text: #444746;
+  --ais-idle-bg: #EEF2F6;
+  --ais-panel-bg: color-mix(in srgb, var(--SmartThemeBlurTintColor, rgba(248, 250, 253, 0.96)) 90%, #F0F4F9 10%);
+  --ais-panel-text: var(--SmartThemeBodyColor, #1F1F1F);
+  --ais-panel-muted: color-mix(in srgb, var(--ais-panel-text) 68%, transparent);
+  --ais-panel-border: var(--SmartThemeBorderColor, #DDE3EA);
+  --ais-divider: #E1E6EE;
+  --ais-slot-bg: #FFFFFF;
+  --ais-slot-border: #C4C7C5;
+  --ais-btn-bg: rgba(255, 255, 255, 0.92);
+  --ais-btn-hover: #E8EFFA;
+  --ais-btn-border: #C4C7C5;
+  --ais-focus-ring: rgba(11, 87, 208, 0.28);
+  --ais-gleam-ring: rgba(11, 87, 208, 0.34);
+}
+
+/* Explicit Material 3 Dark Theme */
+#ais-companion-settings[data-theme="dark"] {
+  color-scheme: dark;
+  --ais-primary: #A8C7FA;
+  --ais-primary-hover: #C2D9FF;
+  --ais-primary-pressed: #8AB4F8;
+  --ais-primary-container: #004A77;
+  --ais-on-primary-container: #D3E3FD;
+  --ais-on-primary: #062E6F;
+  --ais-ok: #81C995;
+  --ais-ok-text: #81C995;
+  --ais-ok-bg: #143322;
+  --ais-warn: #FDD663;
+  --ais-warn-text: #FDD663;
+  --ais-warn-bg: #35280C;
+  --ais-error: #F2B8B5;
+  --ais-error-text: #F2B8B5;
+  --ais-error-bg: #411B19;
+  --ais-idle: #8E918F;
+  --ais-idle-text: #C4C7C5;
+  --ais-idle-bg: #282A2C;
+  --ais-panel-bg: #1E1F20;
+  --ais-panel-text: #E3E3E3;
+  --ais-panel-muted: #9AA0A6;
+  --ais-panel-border: #3C4043;
+  --ais-divider: rgba(227, 227, 227, 0.09);
+  --ais-slot-bg: #131314;
+  --ais-slot-border: #3C4043;
+  --ais-btn-bg: #282A2C;
+  --ais-btn-hover: #333537;
+  --ais-btn-border: #444746;
+  --ais-focus-ring: rgba(168, 199, 250, 0.36);
+  --ais-gleam-ring: rgba(168, 199, 250, 0.42);
+}
+
+/* Explicit Material 3 Light Theme */
+#ais-companion-settings[data-theme="light"] {
+  color-scheme: light;
+  --ais-primary: #0B57D0;
+  --ais-primary-hover: #0842A0;
+  --ais-primary-pressed: #062E6F;
+  --ais-primary-container: #D3E3FD;
+  --ais-on-primary-container: #041E49;
+  --ais-on-primary: #FFFFFF;
+  --ais-ok: #1E8E3E;
+  --ais-ok-text: #137333;
+  --ais-ok-bg: #E6F4EA;
+  --ais-warn: #E37400;
+  --ais-warn-text: #8F4E00;
+  --ais-warn-bg: #FEF7E0;
+  --ais-error: #D93025;
+  --ais-error-text: #B3261E;
+  --ais-error-bg: #FCE8E6;
+  --ais-idle: #747775;
+  --ais-idle-text: #444746;
+  --ais-idle-bg: #EEF2F6;
+  --ais-panel-bg: #F8FAFD;
+  --ais-panel-text: #1F1F1F;
+  --ais-panel-muted: #5F6368;
+  --ais-panel-border: #DDE3EA;
+  --ais-divider: #E1E6EE;
+  --ais-slot-bg: #FFFFFF;
+  --ais-slot-border: #C4C7C5;
+  --ais-btn-bg: #FFFFFF;
+  --ais-btn-hover: #E8EFFA;
+  --ais-btn-border: #C4C7C5;
+  --ais-focus-ring: rgba(11, 87, 208, 0.28);
+  --ais-gleam-ring: rgba(11, 87, 208, 0.34);
 }
 
 #ais-companion-settings *,
@@ -39,20 +161,20 @@
   box-sizing: border-box;
 }
 
-/* Engraved Summary Header */
+/* Summary Header */
 #ais-companion-settings > summary {
   list-style: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  padding: 0.58rem 0.72rem;
+  padding: 0.7rem 0.85rem;
   cursor: pointer;
   user-select: none;
-  font-size: 0.86rem;
-  font-weight: 600;
-  letter-spacing: 0.015em;
-  transition: background-color 110ms var(--ais-ease);
+  font-size: 0.88rem;
+  font-weight: 500;
+  color: var(--ais-panel-text);
+  transition: background-color 140ms var(--ais-ease);
 }
 
 #ais-companion-settings > summary::-webkit-details-marker {
@@ -60,19 +182,19 @@
 }
 
 #ais-companion-settings > summary:hover {
-  background: color-mix(in srgb, currentColor 5%, transparent);
+  background: color-mix(in srgb, var(--ais-panel-text) 5%, transparent);
 }
 
 #ais-companion-settings .ais-mb-sum-left {
   display: inline-flex;
   align-items: center;
-  gap: 0.48rem;
+  gap: 0.52rem;
   min-width: 0;
 }
 
 #ais-companion-settings .ais-mb-mark {
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   flex-shrink: 0;
   display: block;
 }
@@ -84,57 +206,69 @@
   flex-shrink: 0;
 }
 
+/* Material 3 Status Pill */
 #ais-companion-settings .ais-mb-pill {
   display: inline-flex;
   align-items: center;
-  gap: 0.34rem;
-  padding: 0.12rem 0.42rem;
-  border-radius: 2px;
-  border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
-  background: color-mix(in srgb, currentColor 5%, transparent);
-  font-family: ui-monospace, 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace;
-  font-size: 0.7rem;
+  gap: 0.36rem;
+  padding: 0.18rem 0.58rem;
+  border-radius: 9999px;
+  background: var(--ais-idle-bg);
+  color: var(--ais-idle-text);
+  font-size: 0.72rem;
   font-weight: 500;
   line-height: 1.3;
 }
 
 #ais-companion-settings .ais-mb-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 1px;
-  transform: rotate(45deg);
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 9999px;
   background: var(--ais-idle);
   flex-shrink: 0;
 }
 
 #ais-companion-settings .ais-mb-pill[data-tone="ok"] {
-  border-color: color-mix(in srgb, var(--ais-ok) 45%, transparent);
-  color: var(--ais-ok);
+  background: var(--ais-ok-bg);
+  color: var(--ais-ok-text);
 }
-#ais-companion-settings .ais-mb-pill[data-tone="ok"] .ais-mb-dot { background: var(--ais-ok); }
+#ais-companion-settings .ais-mb-pill[data-tone="ok"] .ais-mb-dot {
+  background: var(--ais-ok);
+}
 
 #ais-companion-settings .ais-mb-pill[data-tone="warn"] {
-  border-color: color-mix(in srgb, var(--ais-warn) 48%, transparent);
-  color: var(--ais-warn);
+  background: var(--ais-warn-bg);
+  color: var(--ais-warn-text);
 }
-#ais-companion-settings .ais-mb-pill[data-tone="warn"] .ais-mb-dot { background: var(--ais-warn); }
+#ais-companion-settings .ais-mb-pill[data-tone="warn"] .ais-mb-dot {
+  background: var(--ais-warn);
+}
 
 #ais-companion-settings .ais-mb-pill[data-tone="error"] {
-  border-color: color-mix(in srgb, var(--ais-error) 50%, transparent);
-  color: var(--ais-error);
+  background: var(--ais-error-bg);
+  color: var(--ais-error-text);
 }
-#ais-companion-settings .ais-mb-pill[data-tone="error"] .ais-mb-dot { background: var(--ais-error); }
+#ais-companion-settings .ais-mb-pill[data-tone="error"] .ais-mb-dot {
+  background: var(--ais-error);
+}
 
 #ais-companion-settings .ais-mb-pill[data-tone="brand"] {
-  border-color: color-mix(in srgb, var(--ais-mist) 50%, transparent);
-  color: var(--ais-mist);
+  background: var(--ais-primary-container);
+  color: var(--ais-on-primary-container);
 }
-#ais-companion-settings .ais-mb-pill[data-tone="brand"] .ais-mb-dot { background: var(--ais-mist); }
+#ais-companion-settings .ais-mb-pill[data-tone="brand"] .ais-mb-dot {
+  background: var(--ais-primary);
+}
+
+#ais-companion-settings .ais-mb-pill[data-tone="idle"] {
+  background: var(--ais-idle-bg);
+  color: var(--ais-idle-text);
+}
 
 #ais-companion-settings .ais-mb-chevron {
-  width: 12px;
-  height: 12px;
-  opacity: 0.65;
+  width: 14px;
+  height: 14px;
+  opacity: 0.72;
   transition: transform 160ms var(--ais-ease);
 }
 
@@ -142,52 +276,68 @@
   transform: rotate(180deg);
 }
 
-/* Body Monolith Cavity */
+/* Body Container */
 #ais-companion-settings .ais-mb-body {
   display: flex;
   flex-direction: column;
-  gap: 0.55rem;
-  padding: 0.6rem 0.72rem 0.72rem;
-  border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  gap: 0.65rem;
+  padding: 0.72rem 0.85rem 0.8rem;
+  border-top: 1px solid var(--ais-divider);
 }
 
-/* Status Telemetry Strip */
+/* Status Tonal Banner */
 #ais-companion-settings .ais-mb-status {
   margin: 0;
-  padding: 0.48rem 0.58rem;
-  border-radius: 4px;
-  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
-  border-left: 2.5px solid var(--ais-idle);
-  background: color-mix(in srgb, currentColor 4%, transparent);
-  font-size: 0.78rem;
-  line-height: 1.45;
+  padding: 0.56rem 0.72rem;
+  border-radius: 12px;
+  border: 1px solid var(--ais-slot-border);
+  background: var(--ais-slot-bg);
+  color: var(--ais-panel-text);
+  font-size: 0.8rem;
+  line-height: 1.48;
   overflow-wrap: anywhere;
 }
 
-#ais-companion-settings .ais-mb-status[data-tone="ok"] { border-left-color: var(--ais-ok); }
-#ais-companion-settings .ais-mb-status[data-tone="warn"] { border-left-color: var(--ais-warn); }
-#ais-companion-settings .ais-mb-status[data-tone="error"] { border-left-color: var(--ais-error); }
-#ais-companion-settings .ais-mb-status[data-tone="brand"] { border-left-color: var(--ais-mist); }
+#ais-companion-settings .ais-mb-status[data-tone="ok"] {
+  border-color: transparent;
+  background: var(--ais-ok-bg);
+  color: var(--ais-ok-text);
+}
+#ais-companion-settings .ais-mb-status[data-tone="warn"] {
+  border-color: transparent;
+  background: var(--ais-warn-bg);
+  color: var(--ais-warn-text);
+}
+#ais-companion-settings .ais-mb-status[data-tone="error"] {
+  border-color: transparent;
+  background: var(--ais-error-bg);
+  color: var(--ais-error-text);
+}
+#ais-companion-settings .ais-mb-status[data-tone="brand"] {
+  border-color: transparent;
+  background: var(--ais-primary-container);
+  color: var(--ais-on-primary-container);
+}
 
 @keyframes ais-mb-gleam {
-  0% { box-shadow: inset 0 0 0 0 rgba(179, 154, 203, 0); }
-  30% { box-shadow: inset 0 0 14px rgba(179, 154, 203, 0.28), 0 0 0 1px rgba(179, 154, 203, 0.45); }
-  100% { box-shadow: inset 0 0 0 0 rgba(179, 154, 203, 0); }
+  0% { box-shadow: 0 0 0 0 transparent; }
+  35% { box-shadow: 0 0 0 2px var(--ais-gleam-ring); }
+  100% { box-shadow: 0 0 0 0 transparent; }
 }
 
 #ais-companion-settings .ais-mb-gleam {
-  animation: ais-mb-gleam 500ms var(--ais-ease) 1;
+  animation: ais-mb-gleam 420ms var(--ais-ease) 1;
 }
 
-/* Recessed Endpoint & Port Bench */
+/* Endpoint Card */
 #ais-companion-settings .ais-mb-endpoint-box {
   display: flex;
   flex-direction: column;
-  gap: 0.4rem;
-  padding: 0.48rem 0.56rem;
-  border-radius: 4px;
-  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
-  background: color-mix(in srgb, currentColor 5%, transparent);
+  gap: 0.48rem;
+  padding: 0.6rem 0.72rem;
+  border-radius: 12px;
+  border: 1px solid var(--ais-slot-border);
+  background: var(--ais-slot-bg);
 }
 
 #ais-companion-settings .ais-mb-mode-strip {
@@ -202,13 +352,12 @@
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
-  padding: 0.1rem 0.42rem;
-  border-radius: 3px;
-  border: 1px solid color-mix(in srgb, var(--ais-mist) 42%, transparent);
-  background: color-mix(in srgb, var(--ais-sugilite) 18%, transparent);
-  color: inherit;
+  padding: 0.14rem 0.54rem;
+  border-radius: 9999px;
+  background: var(--ais-primary-container);
+  color: var(--ais-on-primary-container);
   font-family: ui-monospace, 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace;
-  font-size: 0.7rem;
+  font-size: 0.71rem;
   font-weight: 500;
   line-height: 1.35;
 }
@@ -219,9 +368,9 @@
   margin: 0;
   background: transparent;
   border: none;
-  color: inherit;
+  color: var(--ais-panel-text);
   font-family: ui-monospace, 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace;
-  font-size: 0.76rem;
+  font-size: 0.78rem;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
   user-select: all;
@@ -230,24 +379,24 @@
 #ais-companion-settings .ais-mb-port-row {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.45rem;
   flex-wrap: wrap;
 }
 
 #ais-companion-settings .ais-mb-port-row label {
-  font-size: 0.75rem;
-  opacity: 0.8;
+  font-size: 0.76rem;
+  color: var(--ais-panel-muted);
   margin: 0;
 }
 
 #ais_companion_port_input {
-  width: 5.5rem;
-  min-height: 1.9rem;
-  padding: 0.18rem 0.45rem;
-  border-radius: 4px;
-  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
-  background: color-mix(in srgb, currentColor 5%, transparent);
-  color: inherit;
+  width: 5.8rem;
+  min-height: 2rem;
+  padding: 0.22rem 0.6rem;
+  border-radius: 10px;
+  border: 1px solid var(--ais-btn-border);
+  background: var(--ais-slot-bg);
+  color: var(--ais-panel-text);
   font-family: ui-monospace, 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace;
   font-size: 0.78rem;
   font-variant-numeric: tabular-nums;
@@ -255,15 +404,15 @@
 
 #ais_companion_port_input:focus-visible {
   outline: none;
-  border-color: var(--ais-mist);
-  box-shadow: 0 0 0 2px rgba(179, 154, 203, 0.25);
+  border-color: var(--ais-primary);
+  box-shadow: 0 0 0 2px var(--ais-focus-ring);
 }
 
-/* Precision Action Grid */
+/* Material 3 Pill Action Grid */
 #ais-companion-settings .ais-mb-actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.4rem;
+  gap: 0.45rem;
 }
 
 #ais-companion-settings button,
@@ -271,75 +420,141 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.35rem;
-  min-height: 2.15rem;
-  padding: 0.28rem 0.6rem;
+  gap: 0.36rem;
+  min-height: 2.25rem;
+  padding: 0.3rem 0.75rem;
   margin: 0;
-  border-radius: 4px;
-  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
-  background: color-mix(in srgb, currentColor 6%, transparent);
-  color: inherit;
+  border-radius: 9999px;
+  border: 1px solid var(--ais-btn-border);
+  background: var(--ais-btn-bg);
+  color: var(--ais-panel-text);
   font-family: inherit;
-  font-size: 0.78rem;
+  font-size: 0.8rem;
   font-weight: 500;
   line-height: 1.2;
   text-align: center;
   text-decoration: none;
   cursor: pointer;
   transition:
-    background-color 110ms var(--ais-ease),
-    border-color 110ms var(--ais-ease),
-    transform 110ms var(--ais-ease);
+    background-color 140ms var(--ais-ease),
+    border-color 140ms var(--ais-ease),
+    color 140ms var(--ais-ease),
+    transform 120ms var(--ais-ease);
 }
 
 #ais-companion-settings button:hover:not(:disabled),
 #ais-companion-settings a.ais-mb-btn:hover {
-  background: color-mix(in srgb, currentColor 12%, transparent);
-  border-color: color-mix(in srgb, var(--ais-mist) 58%, currentColor 25%);
+  background: var(--ais-btn-hover);
+  border-color: color-mix(in srgb, var(--ais-primary) 42%, var(--ais-btn-border));
 }
 
 #ais-companion-settings button:active:not(:disabled),
 #ais-companion-settings a.ais-mb-btn:active {
-  transform: translateY(1px);
+  transform: scale(0.985);
 }
 
 #ais-companion-settings button:focus-visible,
 #ais-companion-settings a.ais-mb-btn:focus-visible {
   outline: none;
-  border-color: var(--ais-mist);
-  box-shadow: 0 0 0 2px rgba(179, 154, 203, 0.28);
+  box-shadow: 0 0 0 2px var(--ais-focus-ring);
 }
 
 #ais-companion-settings button:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: not-allowed;
 }
 
 #ais-companion-settings button.ais-mb-btn--primary,
 #ais-companion-settings a.ais-mb-btn--primary,
 #ais-companion-settings a.ais-mb-btn--primary:visited {
-  background: var(--ais-sugilite);
-  border-color: color-mix(in srgb, var(--ais-mist) 52%, transparent);
-  color: #F4F1F7;
+  background: var(--ais-primary);
+  border-color: transparent;
+  color: var(--ais-on-primary);
 }
 
 #ais-companion-settings button.ais-mb-btn--primary:hover:not(:disabled),
 #ais-companion-settings a.ais-mb-btn--primary:hover {
-  background: var(--ais-sugilite-hover);
-  border-color: var(--ais-mist);
+  background: var(--ais-primary-hover);
+  border-color: transparent;
+}
+
+#ais-companion-settings button.ais-mb-btn--primary:active:not(:disabled),
+#ais-companion-settings a.ais-mb-btn--primary:active {
+  background: var(--ais-primary-pressed);
 }
 
 #ais-companion-settings button.ais-mb-btn--compact {
-  min-height: 1.9rem;
-  padding: 0.18rem 0.52rem;
-  font-size: 0.74rem;
+  min-height: 2rem;
+  padding: 0.2rem 0.65rem;
+  font-size: 0.75rem;
 }
 
 #ais-companion-settings .ais-mb-hint {
   margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--ais-panel-muted);
+}
+
+/* Material 3 Segmented Theme Switcher Footer */
+#ais-companion-settings .ais-mb-theme-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  padding: 0.54rem 0.85rem 0.62rem;
+  border-top: 1px solid var(--ais-divider);
+}
+
+#ais-companion-settings .ais-mb-theme-caption {
+  font-size: 0.74rem;
+  font-weight: 500;
+  color: var(--ais-panel-muted);
+}
+
+#ais-companion-settings .ais-mb-theme-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9999px;
+  border: 1px solid var(--ais-slot-border);
+  background: var(--ais-slot-bg);
+}
+
+#ais-companion-settings button.ais-mb-theme-btn {
+  min-height: 1.68rem;
+  padding: 0.14rem 0.58rem;
+  gap: 0.28rem;
+  border-radius: 9999px;
+  border: none;
+  background: transparent;
+  color: var(--ais-panel-muted);
   font-size: 0.73rem;
-  line-height: 1.45;
-  opacity: 0.76;
+  font-weight: 500;
+}
+
+#ais-companion-settings button.ais-mb-theme-btn:hover:not([aria-pressed="true"]) {
+  background: color-mix(in srgb, var(--ais-panel-text) 6%, transparent);
+  color: var(--ais-panel-text);
+}
+
+#ais-companion-settings button.ais-mb-theme-btn[aria-pressed="true"] {
+  background: var(--ais-primary-container);
+  color: var(--ais-on-primary-container);
+  font-weight: 600;
+}
+
+#ais-companion-settings button.ais-mb-theme-btn[aria-pressed="true"] svg {
+  color: var(--ais-on-primary-container);
+}
+
+#ais-companion-settings .ais-mb-theme-icon {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  display: block;
 }
 
 /* Responsive Narrow Sidebar & Mobile Touch Adaptation */
@@ -353,6 +568,10 @@
   #ais-companion-settings button,
   #ais-companion-settings a.ais-mb-btn {
     min-height: 2.75rem;
+  }
+  #ais-companion-settings button.ais-mb-theme-btn {
+    min-height: 2.05rem;
+    padding: 0.22rem 0.68rem;
   }
   #ais_companion_port_input {
     min-height: 2.4rem;

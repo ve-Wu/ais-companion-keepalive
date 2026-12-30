@@ -31,8 +31,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
@@ -50,12 +52,15 @@ import androidx.compose.ui.unit.sp
 import app.ais.local.companion.ui.*
 import app.ais.local.companion.ui.components.BionicSymbolGlyph
 import app.ais.local.companion.ui.components.BionicSymbolId
+import app.ais.local.companion.ui.components.NavTabIcon
 import app.ais.local.companion.ui.components.StatusDiamondBadge
 import app.ais.local.companion.ui.components.StatusTone
+import app.ais.local.companion.ui.components.ThemeCycleChip
 import app.ais.local.companion.ui.screens.*
 import app.ais.local.companion.ui.theme.MineralBloomTheme
-import app.ais.local.companion.ui.theme.MineralColors
 import app.ais.local.companion.ui.theme.MineralMetrics
+import app.ais.local.companion.ui.theme.MineralTheme
+import app.ais.local.companion.ui.theme.MineralThemeMode
 import org.json.JSONException
 import org.json.JSONObject
 import java.nio.charset.StandardCharsets
@@ -80,6 +85,8 @@ class MainActivity : ComponentActivity() {
     private var pendingImportDisplayName = ""
 
     private val uiState = mutableStateOf(CompanionUiSnapshot())
+    private val themeModeState = mutableStateOf(MineralThemeMode.SYSTEM)
+    private var currentIsDark = true
 
     private val serviceListener = Runnable { refreshCoreSnapshot() }
     private val eventListener = Consumer<JSONObject> { evt ->
@@ -136,11 +143,52 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun loadSavedThemeMode(): MineralThemeMode {
+        val raw = getSharedPreferences("mineral-theme", MODE_PRIVATE).getString("theme_mode", "system")
+        return MineralThemeMode.fromKey(raw)
+    }
+
+    private fun updateThemeMode(next: MineralThemeMode) {
+        themeModeState.value = next
+        getSharedPreferences("mineral-theme", MODE_PRIVATE).edit().putString("theme_mode", next.key).apply()
+        bumpGleam()
+    }
+
+    private fun applyEdgeToEdgeBars(isDark: Boolean) {
+        currentIsDark = isDark
+        if (isDark) {
+            enableEdgeToEdge(
+                statusBarStyle = SystemBarStyle.dark(0xFF1E1F20.toInt()),
+                navigationBarStyle = SystemBarStyle.dark(0xFF1E1F20.toInt()),
+            )
+        } else {
+            enableEdgeToEdge(
+                statusBarStyle = SystemBarStyle.light(0xFFF0F4F9.toInt(), 0xFF1E1F20.toInt()),
+                navigationBarStyle = SystemBarStyle.light(0xFFF0F4F9.toInt(), 0xFF1E1F20.toInt()),
+            )
+        }
+    }
+
+    private fun themedAlertDialogBuilder(): AlertDialog.Builder {
+        val themeRes = if (currentIsDark) {
+            android.R.style.Theme_DeviceDefault_Dialog_Alert
+        } else {
+            android.R.style.Theme_DeviceDefault_Light_Dialog_Alert
+        }
+        return AlertDialog.Builder(this, themeRes)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(0xFF1C1B20.toInt()),
-            navigationBarStyle = SystemBarStyle.dark(0xFF1C1B20.toInt()),
-        )
+        val initialMode = loadSavedThemeMode()
+        themeModeState.value = initialMode
+        val sysNight = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val initialDark = when (initialMode) {
+            MineralThemeMode.DARK -> true
+            MineralThemeMode.LIGHT -> false
+            MineralThemeMode.SYSTEM -> sysNight
+        }
+        applyEdgeToEdgeBars(initialDark)
         super.onCreate(savedInstanceState)
         if (savedInstanceState != null) {
             pendingReport = savedInstanceState.getString("report")
@@ -156,14 +204,31 @@ class MainActivity : ComponentActivity() {
         )
 
         setContent {
-            MineralBloomTheme {
-                MineralCompanionApp()
+            val mode by themeModeState
+            val systemDark = isSystemInDarkTheme()
+            val isDark = when (mode) {
+                MineralThemeMode.DARK -> true
+                MineralThemeMode.LIGHT -> false
+                MineralThemeMode.SYSTEM -> systemDark
+            }
+            LaunchedEffect(isDark) {
+                applyEdgeToEdgeBars(isDark)
+            }
+            MineralBloomTheme(darkTheme = isDark) {
+                MineralCompanionApp(
+                    themeMode = mode,
+                    onThemeModeChange = ::updateThemeMode,
+                )
             }
         }
     }
 
     @Composable
-    private fun MineralCompanionApp() {
+    private fun MineralCompanionApp(
+        themeMode: MineralThemeMode,
+        onThemeModeChange: (MineralThemeMode) -> Unit,
+    ) {
+        val c = MineralTheme.colors
         val ui by uiState
         var selectedTab by remember { mutableStateOf(MobileTab.Overview) }
         val config = LocalConfiguration.current
@@ -179,7 +244,7 @@ class MainActivity : ComponentActivity() {
         }
 
         val screenContent: @Composable (Modifier) -> Unit = { mod ->
-            Box(modifier = mod.background(MineralColors.Charcoal900)) {
+            Box(modifier = mod.background(c.bgMonolith)) {
                 when (selectedTab) {
                     MobileTab.Overview -> OverviewScreen(
                         ui = ui,
@@ -322,6 +387,8 @@ class MainActivity : ComponentActivity() {
 
                     MobileTab.Network -> NetworkScreen(
                         ui = ui,
+                        themeMode = themeMode,
+                        onThemeModeChange = onThemeModeChange,
                         onSavePortAndQueue = { port, qMax, qTimeout ->
                             if (port !in 1024..65535) {
                                 toast("监听端口必须在 1024–65535 之间")
@@ -439,122 +506,143 @@ class MainActivity : ComponentActivity() {
         }
 
         if (useRail) {
-            // Landscape / Tablet Left Monolith Rail
+            // Landscape / Tablet Material 3 Navigation Rail
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(MineralColors.Charcoal900)
+                    .background(c.bgMonolith)
                     .windowInsetsPadding(WindowInsets.safeDrawing),
             ) {
                 Column(
                     modifier = Modifier
-                        .width(80.dp)
+                        .width(84.dp)
                         .fillMaxHeight()
-                        .background(MineralColors.Charcoal850),
+                        .background(c.bgChannel),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     val (_, railTone) = serviceStateUi(ui.serviceState)
                     val railDotColor = when (railTone) {
-                        StatusTone.OK -> MineralColors.StatusOkText
-                        StatusTone.WARN -> MineralColors.StatusWarnText
-                        StatusTone.ERROR -> MineralColors.StatusErrorText
-                        StatusTone.BRAND -> MineralColors.MistViolet300
-                        StatusTone.IDLE -> MineralColors.StatusIdleText
+                        StatusTone.OK -> c.statusOk
+                        StatusTone.WARN -> c.statusWarn
+                        StatusTone.ERROR -> c.statusError
+                        StatusTone.BRAND -> c.brandHighlight
+                        StatusTone.IDLE -> c.statusIdle
                     }
                     Row(
-                        modifier = Modifier.padding(vertical = 8.dp),
+                        modifier = Modifier.padding(vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        BionicSymbolGlyph(symbol = BionicSymbolId.BrandMark, size = 24.dp, gleamKey = ui.gleamKey)
+                        BionicSymbolGlyph(symbol = BionicSymbolId.BrandMark, size = 28.dp, gleamKey = ui.gleamKey)
                         Box(
                             modifier = Modifier
-                                .size(6.dp)
-                                .rotate(45f)
+                                .size(7.dp)
+                                .clip(CircleShape)
                                 .background(railDotColor),
                         )
                     }
-                    HorizontalDivider(thickness = 1.dp, color = MineralColors.Groove)
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .verticalScroll(rememberScrollState())
-                            .padding(vertical = 4.dp, horizontal = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                            .padding(vertical = 6.dp, horizontal = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         MobileTab.entries.forEach { tab ->
                             val active = tab == selectedTab
-                            val shape = RoundedCornerShape(MineralMetrics.RadiusSm)
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .defaultMinSize(minHeight = 46.dp)
-                                    .clip(shape)
-                                    .background(if (active) MineralColors.Ceramic800 else androidx.compose.ui.graphics.Color.Transparent)
-                                    .border(1.dp, if (active) MineralColors.AccentRim else androidx.compose.ui.graphics.Color.Transparent, shape)
+                                    .clip(RoundedCornerShape(14.dp))
                                     .clickable { selectedTab = tab }
                                     .padding(vertical = 4.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                Text(
-                                    tab.index,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 9.5.sp,
-                                    color = if (active) MineralColors.MistViolet300 else MineralColors.Ash500,
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 56.dp, height = 32.dp)
+                                        .clip(CircleShape)
+                                        .background(if (active) c.brandSurface else androidx.compose.ui.graphics.Color.Transparent),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    NavTabIcon(
+                                        tab = tab,
+                                        size = 20.dp,
+                                        color = if (active) c.brandPale else c.inkSecondary,
+                                        selected = active,
+                                    )
+                                }
                                 Text(
                                     tab.label,
-                                    fontSize = 11.sp,
-                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (active) MineralColors.Bone100 else MineralColors.Ash400,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (active) c.inkPrimary else c.inkMuted,
                                 )
                             }
                         }
                     }
+                    Box(
+                        modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        ThemeCycleChip(
+                            mode = themeMode,
+                            onClick = { onThemeModeChange(themeMode.next()) },
+                            compact = true,
+                        )
+                    }
                 }
-                Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(MineralColors.Groove))
+                Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(c.groove))
                 screenContent(Modifier.weight(1f).fillMaxHeight())
             }
         } else {
-            // Portrait Top Brand Strip + Content + Etched Bottom Ceramic Bar
+            // Portrait Material 3 Top App Bar + Content + Bottom Navigation Bar
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(MineralColors.Charcoal900)
+                    .background(c.bgMonolith)
                     .statusBarsPadding(),
             ) {
-                // Compact Top Monolith Bar
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(MineralColors.Charcoal850)
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                        .background(c.bgChannel)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        BionicSymbolGlyph(symbol = BionicSymbolId.BrandMark, size = 24.dp, gleamKey = ui.gleamKey)
+                        BionicSymbolGlyph(symbol = BionicSymbolId.BrandMark, size = 28.dp, gleamKey = ui.gleamKey)
                         Text(
                             text = "AIS 本地伴侣",
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MineralColors.Bone100,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = c.inkPrimary,
                         )
                     }
-                    val (lbl, tone) = serviceStateUi(ui.serviceState)
-                    StatusDiamondBadge(label = lbl, tone = tone)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ThemeCycleChip(
+                            mode = themeMode,
+                            onClick = { onThemeModeChange(themeMode.next()) },
+                        )
+                        val (lbl, tone) = serviceStateUi(ui.serviceState)
+                        StatusDiamondBadge(label = lbl, tone = tone)
+                    }
                 }
-                HorizontalDivider(thickness = 1.dp, color = MineralColors.Groove)
+                HorizontalDivider(thickness = 1.dp, color = c.groove)
 
                 screenContent(Modifier.weight(1f).fillMaxWidth())
 
-                // Etched Bottom Navigation Bar
-                HorizontalDivider(thickness = 1.dp, color = MineralColors.Etched)
+                // Material 3 Bottom Navigation Bar with Pill Indicator
+                HorizontalDivider(thickness = 1.dp, color = c.groove)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(MineralColors.Charcoal850)
+                        .background(c.bgChannel)
                         .navigationBarsPadding()
                         .height(MineralMetrics.BottomBarHeight)
                         .padding(horizontal = 6.dp),
@@ -572,22 +660,24 @@ class MainActivity : ComponentActivity() {
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .width(24.dp)
-                                    .height(2.dp)
-                                    .background(if (active) MineralColors.MistViolet300 else androidx.compose.ui.graphics.Color.Transparent),
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = tab.index,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp,
-                                color = if (active) MineralColors.MistViolet300 else MineralColors.Ash500,
-                            )
+                                    .size(width = 56.dp, height = 30.dp)
+                                    .clip(CircleShape)
+                                    .background(if (active) c.brandSurface else androidx.compose.ui.graphics.Color.Transparent),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                NavTabIcon(
+                                    tab = tab,
+                                    size = 20.dp,
+                                    color = if (active) c.brandPale else c.inkSecondary,
+                                    selected = active,
+                                )
+                            }
+                            Spacer(Modifier.height(4.dp))
                             Text(
                                 text = tab.label,
                                 fontSize = 11.5.sp,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (active) MineralColors.Bone100 else MineralColors.Ash400,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (active) c.inkPrimary else c.inkMuted,
                             )
                         }
                     }
@@ -836,7 +926,7 @@ class MainActivity : ComponentActivity() {
         }
         container.addView(cookieInput)
 
-        val dialog = AlertDialog.Builder(this)
+        val dialog = themedAlertDialogBuilder()
             .setTitle("输入自己的 Cookie")
             .setMessage("凭据仅保存在本机 Keystore 加密存储，启动服务后直连 Google AI Studio 验证。")
             .setView(container)
@@ -876,7 +966,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         if (deviceBoundNotice && !isFinishing && !isDestroyed) {
-            AlertDialog.Builder(this)
+            themedAlertDialogBuilder()
                 .setTitle("已导入设备绑定会话")
                 .setMessage("检测到此 Cookie 含设备绑定字段（__Secure-1PSIDRTS），已放行并继续验证。\n\n该会话绑定原浏览器设备，通常约 2 小时后可能失效，失效后重新导出导入即可；如需更长有效期，建议改用 Firefox 或无痕窗口重新登录 Google AI Studio 后导出。")
                 .setPositiveButton("知道了", null)
@@ -889,7 +979,7 @@ class MainActivity : ComponentActivity() {
         controller.switchActiveAccount(accountId, forceCancel) { reply ->
             if (isFinishing || isDestroyed) return@switchActiveAccount
             if (!reply.optBoolean("ok") && "busy" == reply.optString("error_code")) {
-                AlertDialog.Builder(this)
+                themedAlertDialogBuilder()
                     .setTitle("账户忙碌")
                     .setMessage("当前账户仍有进行中或排队中的请求，是否取消并切换？")
                     .setNegativeButton("取消", null)

@@ -22,8 +22,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.ais.local.companion.ui.*
 import app.ais.local.companion.ui.components.*
-import app.ais.local.companion.ui.theme.MineralColors
 import app.ais.local.companion.ui.theme.MineralMetrics
+import app.ais.local.companion.ui.theme.MineralTheme
 import java.text.DateFormat
 import java.util.Date
 
@@ -42,6 +42,7 @@ fun OverviewScreen(
     onClearOffline: () -> Unit,
     onNavigate: (MobileTab) -> Unit,
 ) {
+    val c = MineralTheme.colors
     val (stateLabel, stateTone) = serviceStateUi(ui.serviceState)
     val (acctLabel, _) = accountStateUi(ui.activeAccountState)
     val activeAcct = ui.accounts.firstOrNull { it.active } ?: ui.accounts.firstOrNull()
@@ -52,11 +53,12 @@ fun OverviewScreen(
     var offlineExpanded by remember { mutableStateOf(false) }
     var showClearOfflineConfirm by remember { mutableStateOf(false) }
 
-    val nodeColor = when (stateTone) {
-        StatusTone.OK -> MineralColors.StatusOkText
-        StatusTone.WARN -> MineralColors.StatusWarnText
-        StatusTone.ERROR -> MineralColors.StatusErrorText
-        else -> MineralColors.StatusIdleText
+    val heroBg = when (stateTone) {
+        StatusTone.OK -> c.statusOkSurface
+        StatusTone.WARN -> c.statusWarnSurface
+        StatusTone.ERROR -> c.statusErrorSurface
+        StatusTone.BRAND -> c.brandSurface
+        StatusTone.IDLE -> c.bgChannel
     }
 
     Column(
@@ -67,27 +69,26 @@ fun OverviewScreen(
             .padding(bottom = 28.dp),
     ) {
         MonolithEditorialHeader(
-            index = "01",
-            sectionName = "根脉枢纽",
+            index = "",
+            sectionName = "",
             subTag = "v${ui.versionName}",
-            title = "本机中继枢纽",
-            subtitle = "在 127.0.0.1 环回提供 OpenAI 兼容端点，凭据由 Android Keystore 硬件级加密保存。",
+            title = "首页",
+            subtitle = "在手机本地为酒馆提供 Google AI Studio 聊天接口，所有登录信息仅加密保存在本机。",
             symbol = BionicSymbolId.Overview,
             gleamKey = ui.gleamKey,
-            nodeAccent = nodeColor,
         )
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(10.dp))
 
-        // Primary Tactile Control Bench
-        val benchShape = RoundedCornerShape(MineralMetrics.RadiusMd)
+        // Material 3 Tonal Hero Service Card
+        val heroShape = RoundedCornerShape(MineralMetrics.RadiusLg)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(benchShape)
-                .background(MineralColors.Ceramic800)
-                .border(1.dp, MineralColors.Etched, benchShape)
-                .padding(16.dp),
+                .clip(heroShape)
+                .background(heroBg)
+                .border(1.dp, c.groove, heroShape)
+                .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
@@ -99,8 +100,8 @@ fun OverviewScreen(
                 Text(
                     text = if (ui.isRunningLike) "端口 ${ui.listenPort}" else ui.runtimeLabel,
                     fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                    color = MineralColors.Ash400,
+                    fontSize = 11.5.sp,
+                    color = c.inkMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -108,9 +109,9 @@ fun OverviewScreen(
 
             Text(
                 text = ui.serviceMessage.ifBlank { stateLabel },
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
-                color = MineralColors.Bone100,
+                fontSize = 14.5.sp,
+                lineHeight = 21.sp,
+                color = c.inkPrimary,
             )
 
             Row(
@@ -150,48 +151,39 @@ fun OverviewScreen(
             }
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(14.dp))
 
-        // 2x2 Engraved Telemetry Grid
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, MineralColors.Groove, RoundedCornerShape(MineralMetrics.RadiusMd))
-                .clip(RoundedCornerShape(MineralMetrics.RadiusMd))
-                .background(MineralColors.Charcoal850),
-        ) {
-            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-                MetricCell(
-                    label = "活动账户",
-                    value = activeAcct?.displayName ?: "未导入",
-                    sub = "$acctLabel · ${ui.activeAccountModels} 模型",
+        // 2x2 Material 3 Tonal Metric Cards
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MetricCard(
+                    label = "当前账号",
+                    value = activeAcct?.displayName ?: "未添加",
+                    sub = "$acctLabel · ${ui.activeAccountModels} 个模型",
                     monoValue = false,
                     modifier = Modifier.weight(1f),
                 )
-                Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(MineralColors.Groove))
-                MetricCell(
-                    label = "出口环境",
-                    value = ui.envTimezone.ifBlank { "待探测" },
-                    sub = if (ui.envLocale.isNotBlank()) "${ui.envLocale} · ${envSourceCn(ui.envSource)}" else "验证后自动匹配",
+                MetricCard(
+                    label = "网络地区",
+                    value = ui.envTimezone.ifBlank { "待检测" },
+                    sub = if (ui.envLocale.isNotBlank()) "${ui.envLocale} · ${envSourceCn(ui.envSource)}" else "登录后自动识别",
                     monoValue = true,
                     modifier = Modifier.weight(1f),
                 )
             }
-            HorizontalDivider(thickness = 1.dp, color = MineralColors.Groove)
-            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-                MetricCell(
-                    label = "FIFO 队列",
-                    value = "${ui.queueRunning} / ${ui.queueQueued}/${ui.queueMaxSize}",
-                    sub = if (ui.currentModel.isNotBlank()) ui.currentModel else "执行 / 排队",
-                    monoValue = true,
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MetricCard(
+                    label = "对话任务",
+                    value = "${ui.queueRunning} 进行中 · ${ui.queueQueued} 等待",
+                    sub = if (ui.currentModel.isNotBlank()) ui.currentModel else "当前没有排队",
+                    monoValue = false,
                     modifier = Modifier.weight(1f),
                 )
-                Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(MineralColors.Groove))
-                MetricCell(
-                    label = "代理模式",
-                    value = ui.proxy.mode.ifBlank { "system" },
-                    sub = if (ui.proxy.host.isNotBlank()) "${ui.proxy.host}:${ui.proxy.port}" else "监听系统网络",
-                    monoValue = true,
+                MetricCard(
+                    label = "网络代理",
+                    value = proxyModeCn(ui.proxy.mode),
+                    sub = if (ui.proxy.host.isNotBlank()) "${ui.proxy.host}:${ui.proxy.port}" else "自动跟随系统网络",
+                    monoValue = false,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -200,9 +192,9 @@ fun OverviewScreen(
         if (ui.activeDeviceBound) {
             Spacer(Modifier.height(12.dp))
             EngravedBanner(
-                text = "当前为设备绑定会话（__Secure-1PSIDRTS），约 2 小时后可能失效，失效后重新导入即可。",
+                text = "当前为短期登录，大约 2 小时后可能会失效，失效后重新导入即可。",
                 tone = StatusTone.WARN,
-                actionLabel = "账户",
+                actionLabel = "账号",
                 onAction = { onNavigate(MobileTab.Accounts) },
             )
         }
@@ -217,11 +209,19 @@ fun OverviewScreen(
             )
         }
 
-        // 01.A Loopback & Pairing Bench
-        MonolithSectionHeader(code = "01.A", title = "连接酒馆（ST / TT）")
+        MonolithSectionHeader(code = "", title = "连接酒馆")
 
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("本地 API 地址（Custom OpenAI-compatible）", fontSize = 12.sp, color = MineralColors.Ash400)
+        val cardShape = RoundedCornerShape(MineralMetrics.RadiusMd)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(cardShape)
+                .background(c.surfaceCeramic)
+                .border(1.dp, c.groove, cardShape)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("接口地址（API URL）", fontSize = 12.5.sp, color = c.inkMuted)
             RecessedSlot(
                 value = ui.baseUrl,
                 trailing = {
@@ -234,12 +234,12 @@ fun OverviewScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("配对密钥（API Key）", fontSize = 12.sp, color = MineralColors.Ash400)
+                Text("连接密钥（API Key）", fontSize = 12.5.sp, color = c.inkMuted)
                 Text(
-                    text = if (ui.clipboardCountdownSec > 0) "剪贴板 ${ui.clipboardCountdownSec}s 后清空" else "Keystore 加密",
+                    text = if (ui.clipboardCountdownSec > 0) "${ui.clipboardCountdownSec} 秒后自动清空剪贴板" else "仅本机加密保存",
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.sp,
-                    color = if (ui.clipboardCountdownSec > 0) MineralColors.MistViolet300 else MineralColors.Ash500,
+                    color = if (ui.clipboardCountdownSec > 0) c.brandHighlight else c.inkMuted,
                 )
             }
             RecessedSlot(
@@ -275,9 +275,9 @@ fun OverviewScreen(
             if (ui.clipboardCountdownSec > 0) {
                 LinearProgressIndicator(
                     progress = { ui.clipboardCountdownSec / 60f },
-                    modifier = Modifier.fillMaxWidth().height(3.dp),
-                    color = MineralColors.MistViolet300,
-                    trackColor = MineralColors.Charcoal950,
+                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(99.dp)),
+                    color = c.brandPrimary,
+                    trackColor = c.groove,
                 )
             }
 
@@ -292,7 +292,7 @@ fun OverviewScreen(
                     modifier = Modifier.weight(1f),
                 )
                 CeramicButton(
-                    text = "删除密钥并停止",
+                    text = "重置密钥并停止",
                     onClick = { showForgetConfirm = true },
                     style = CeramicButtonStyle.DANGER,
                     modifier = Modifier.weight(1f),
@@ -300,46 +300,45 @@ fun OverviewScreen(
             }
         }
 
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(16.dp))
 
-        // 01.B Collapsible Offline Test Session
-        val accShape = RoundedCornerShape(MineralMetrics.RadiusMd)
+        // Collapsible Offline Self-Test Card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(accShape)
-                .background(MineralColors.Charcoal950.copy(alpha = 0.7f))
-                .border(1.dp, MineralColors.Groove, accShape),
+                .clip(cardShape)
+                .background(c.surfaceCeramic)
+                .border(1.dp, c.groove, cardShape),
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 52.dp)
+                    .defaultMinSize(minHeight = 56.dp)
                     .clickable { offlineExpanded = !offlineExpanded }
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("01.B · 离线连通性自检", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = MineralColors.Bone200)
+                    Text("离线测试模式", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.inkPrimary)
                     Text(
-                        text = if (ui.offlineState == "active") "ais-session-fixture 有效" else "内置测试账户（离线调试用）",
-                        fontSize = 11.5.sp,
-                        color = MineralColors.Ash400,
+                        text = if (ui.offlineState == "active") "已开启离线模拟回复" else "不联网也能测试酒馆是否连上",
+                        fontSize = 12.sp,
+                        color = c.inkMuted,
                     )
                 }
                 Text(
                     text = if (offlineExpanded) "收起" else "展开",
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.5.sp,
-                    color = MineralColors.MistViolet300,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = c.brandHighlight,
                 )
             }
             if (offlineExpanded) {
-                HorizontalDivider(thickness = 1.dp, color = MineralColors.Groove)
+                HorizontalDivider(thickness = 1.dp, color = c.groove)
                 Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     val info = when (ui.offlineState) {
                         "active" -> "测试会话有效至 ${DateFormat.getDateTimeInstance().format(Date(ui.offlineExpiresAtMs))}。在酒馆选择 ais-session-fixture。"
@@ -347,7 +346,7 @@ fun OverviewScreen(
                         "unavailable" -> "无法读取或保存测试会话，请清除后重试。"
                         else -> "未登录测试账户。离线模型 ais-offline 可独立用于连通性自检。"
                     }
-                    Text(info, fontSize = 12.5.sp, color = MineralColors.Bone200)
+                    Text(info, fontSize = 13.sp, color = c.inkSecondary)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                         CeramicButton(
                             text = "登录测试账户",
@@ -372,9 +371,10 @@ fun OverviewScreen(
     if (showForgetConfirm) {
         AlertDialog(
             onDismissRequest = { showForgetConfirm = false },
-            containerColor = MineralColors.Charcoal850,
-            titleContentColor = MineralColors.Bone100,
-            textContentColor = MineralColors.Bone200,
+            containerColor = if (c.isDark) c.surfaceCeramicRaised else c.surfaceCeramicRaised,
+            shape = RoundedCornerShape(28.dp),
+            titleContentColor = c.inkPrimary,
+            textContentColor = c.inkSecondary,
             title = { Text("撤销现有的酒馆配对？") },
             text = { Text("将立即停止本地服务并删除当前配对密钥，下次连接需在酒馆中重新填写新密钥。") },
             dismissButton = {
@@ -399,9 +399,10 @@ fun OverviewScreen(
     if (showClearOfflineConfirm) {
         AlertDialog(
             onDismissRequest = { showClearOfflineConfirm = false },
-            containerColor = MineralColors.Charcoal850,
-            titleContentColor = MineralColors.Bone100,
-            textContentColor = MineralColors.Bone200,
+            containerColor = c.surfaceCeramicRaised,
+            shape = RoundedCornerShape(28.dp),
+            titleContentColor = c.inkPrimary,
+            textContentColor = c.inkSecondary,
             title = { Text("清除测试账户？") },
             text = { Text("此设备上的 24 小时离线测试会话将失效。") },
             dismissButton = {
@@ -423,27 +424,33 @@ fun OverviewScreen(
 }
 
 @Composable
-private fun MetricCell(
+private fun MetricCard(
     label: String,
     value: String,
     sub: String,
     monoValue: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val c = MineralTheme.colors
+    val shape = RoundedCornerShape(MineralMetrics.RadiusMd)
     Column(
-        modifier = modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+        modifier = modifier
+            .clip(shape)
+            .background(c.surfaceCeramic)
+            .border(1.dp, c.groove, shape)
+            .padding(horizontal = 14.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(label, fontSize = 11.sp, color = MineralColors.Ash400, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = c.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(
             text = value,
             fontFamily = if (monoValue) FontFamily.Monospace else FontFamily.SansSerif,
-            fontSize = 14.5.sp,
+            fontSize = 15.sp,
             fontWeight = FontWeight.Medium,
-            color = MineralColors.Bone100,
+            color = c.inkPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Text(sub, fontSize = 11.sp, color = MineralColors.Ash400, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(sub, fontSize = 11.5.sp, color = c.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
