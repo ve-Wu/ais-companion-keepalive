@@ -1603,7 +1603,10 @@ test('EngineManager: SOCKS5 preserves coalesced leftover bytes sent with CONNECT
         coalescedWrites += 1;
         // Write SOCKS5 CONNECT reply and HTTP response coalesced in a SINGLE write.
         // Without pause() before unshift(), post-handshake bytes would drain across the async boundary.
-        clientSocket.end(Buffer.concat([socksReply, fullHttpResponse]));
+        // Defer FIN until the HTTP request arrives so Node >=22.24 pre-flush EOF checks do not abort before reading the unshifted response.
+        clientSocket.write(Buffer.concat([socksReply, fullHttpResponse]));
+      } else if (stage === 'done') {
+        clientSocket.end();
       }
     });
   });

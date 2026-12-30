@@ -393,6 +393,7 @@ class SocketByteReader {
   _flushWaiter() {
     if (!this._waiter) return;
     if (this._buf.length >= this._waiter.needed) {
+      this._socket.pause();
       const { needed, resolve } = this._waiter;
       this._waiter = null;
       const out = this._buf.subarray(0, needed);
@@ -417,6 +418,7 @@ class SocketByteReader {
     }
     return new Promise((resolve, reject) => {
       this._waiter = { needed, resolve, reject };
+      this._socket.resume();
     });
   }
 
