@@ -42,8 +42,11 @@ func (t transport) DoProtected(ctx context.Context, input aistudio.GenerateReque
 	prompt := ""
 	if len(input.Contents) > 0 {
 		last := input.Contents[len(input.Contents)-1]
-		if len(last.Parts) > 0 {
-			prompt = last.Parts[len(last.Parts)-1].Text
+		for i := len(last.Parts) - 1; i >= 0; i-- {
+			if last.Parts[i].Text != "" {
+				prompt = last.Parts[i].Text
+				break
+			}
 		}
 	}
 	if t.mockAuth && strings.TrimSpace(prompt) == "[ais-test:auth-expired]" {
@@ -285,22 +288,90 @@ func generateMag(
 	sigs *ThoughtSignatureStore,
 	emit func(StreamChunk) error,
 ) (GenerateResult, error) {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	return generateMagWithMedia(ctx, client, nil, accountID, model, messages, opts, online, sigs, emit)
+}
 
+func generateMagWithMedia(
+	ctx context.Context,
+	client *aistudio.Client,
+	pooled *aistudio.PooledService,
+	accountID, model string,
+	messages []Message,
+	opts GenerateOptions,
+	online bool,
+	sigs *ThoughtSignatureStore,
+	emit func(StreamChunk) error,
+) (GenerateResult, error) {
 	input, schemaMode, err := buildGenerateRequest(accountID, model, messages, opts, online, sigs)
 	if err != nil {
 		return GenerateResult{}, err
 	}
 
-	events, err := client.Generate(aistudio.CompanionSingleAttempt(ctx), input)
+	originalContents := input.Contents
+	lease, hasLease := aistudio.AccountLeaseFromContext(ctx)
+
+	for mediaAttempt := 0; mediaAttempt < 2; mediaAttempt++ {
+		attemptInput := input
+		attemptInput.Contents = originalContents
+
+		var mediaCopies *aistudio.TemporaryFileCopies
+		if online && pooled != nil && hasLease && hasInlineMedia(originalContents) {
+			keepImages := lease.InteractionRoute(model).IsModel()
+			rewritten, copies, uploadErr := pooled.UploadInlineMediaToLease(ctx, lease, originalContents, nil, keepImages)
+			if uploadErr != nil {
+				if !keepImages && aistudio.CompanionIsDriveMediaError(uploadErr) {
+					// Drive auth/permission failure: invalidate Drive token cache and fall back
+					// to inline base64 so Drive restrictions never falsely poison a model or log out
+					// a valid session (if the Google session truly expired, GenerateContent will 401).
+					client.InvalidateDriveCache(accountID)
+				} else {
+					return GenerateResult{}, mapUpstreamError(uploadErr)
+				}
+			} else {
+				attemptInput.Contents = rewritten
+				mediaCopies = copies
+			}
+		}
+
+		res, rawErr, emittedAny, err := runSingleMagGeneration(ctx, client, attemptInput, schemaMode, model, opts, online, sigs, emit)
+		forgotStale := false
+		if err != nil && !emittedAny && mediaAttempt == 0 && mediaCopies != nil && ctx.Err() == nil && rawErr != nil {
+			forgotStale = aistudio.CompanionForgetMissingInlineMedia(ctx, mediaCopies, rawErr)
+		}
+		if mediaCopies != nil {
+			_ = mediaCopies.Cleanup()
+		}
+		if forgotStale {
+			continue
+		}
+		return res, err
+	}
+	return GenerateResult{}, ErrUpstream
+}
+
+func runSingleMagGeneration(
+	ctx context.Context,
+	client *aistudio.Client,
+	input aistudio.GenerateRequest,
+	schemaMode SchemaMode,
+	model string,
+	opts GenerateOptions,
+	online bool,
+	sigs *ThoughtSignatureStore,
+	emit func(StreamChunk) error,
+) (GenerateResult, error, bool, error) {
+	attemptCtx, attemptCancel := context.WithCancel(ctx)
+	defer attemptCancel()
+
+	events, err := client.Generate(aistudio.CompanionSingleAttempt(attemptCtx), input)
 	if err != nil {
-		return GenerateResult{}, mapUpstreamError(err)
+		return GenerateResult{}, err, false, mapUpstreamError(err)
 	}
 
 	callPrefix := newCallIDPrefix()
 	var (
 		rawFinish        string
+		rawStreamErr     error
 		streamErr        error
 		emittedAny       bool
 		toolCalls        []ToolCall
@@ -327,6 +398,7 @@ func generateMag(
 					rawFinish = "content_filter"
 					continue
 				}
+				rawStreamErr = event.Err
 				streamErr = mapUpstreamError(event.Err)
 			} else {
 				streamErr = ErrUpstream
@@ -373,7 +445,7 @@ func generateMag(
 			rawFinish = event.FinishReason
 		}
 		if streamErr != nil {
-			cancel()
+			attemptCancel()
 		}
 	}
 
@@ -382,13 +454,13 @@ func generateMag(
 	}
 
 	if streamErr != nil {
-		return GenerateResult{}, streamErr
+		return GenerateResult{}, rawStreamErr, emittedAny, streamErr
 	}
 	if rawFinish == "" {
 		if ctx.Err() != nil {
-			return GenerateResult{}, ctx.Err()
+			return GenerateResult{}, ctx.Err(), emittedAny, ctx.Err()
 		}
-		return GenerateResult{}, &UpstreamError{
+		return GenerateResult{}, nil, emittedAny, &UpstreamError{
 			Cause:   ErrStreamInterrupted,
 			Code:    "upstream_stream_interrupted",
 			Message: "The upstream stream ended without a completion finish frame.",
@@ -406,7 +478,7 @@ func generateMag(
 		Usage:                usage,
 		ToolCallCount:        len(toolCalls),
 		SchemaMode:           schemaMode,
-	}, nil
+	}, nil, emittedAny, nil
 }
 
 func startVM() (func(), error) {

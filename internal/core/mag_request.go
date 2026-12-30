@@ -118,6 +118,50 @@ func buildGenerateRequest(
 	return input, schemaMode, nil
 }
 
+func buildOrderedMessageParts(name string, content string, contentParts []ContentPart) []aistudio.Part {
+	if len(contentParts) == 0 {
+		text := content
+		if name != "" && text != "" {
+			text = name + ": " + text
+		}
+		if text == "" {
+			return nil
+		}
+		return []aistudio.Part{{Text: text}}
+	}
+	parts := make([]aistudio.Part, 0, len(contentParts))
+	prefixed := false
+	for _, item := range contentParts {
+		if item.Image != nil && len(item.Image.Data) > 0 {
+			parts = append(parts, aistudio.Part{
+				InlineData:      aistudio.NewBlob(item.Image.MIMEType, item.Image.Data),
+				MediaResolution: item.Image.MediaResolution,
+			})
+			continue
+		}
+		if item.Text != "" {
+			text := item.Text
+			if name != "" && !prefixed {
+				text = name + ": " + text
+				prefixed = true
+			}
+			parts = append(parts, aistudio.Part{Text: text})
+		}
+	}
+	return parts
+}
+
+func hasInlineMedia(contents []aistudio.Content) bool {
+	for _, content := range contents {
+		for _, part := range content.Parts {
+			if part.InlineData != nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func buildContentTurn(model string, message Message, sigs *ThoughtSignatureStore) (aistudio.Content, error) {
 	switch message.Role {
 	case "tool", "function":
@@ -133,14 +177,9 @@ func buildContentTurn(model string, message Message, sigs *ThoughtSignatureStore
 		}, nil
 
 	case "assistant":
-		parts := make([]aistudio.Part, 0, len(message.ToolCalls)+2)
-		text := message.Content
-		if message.Name != "" && text != "" {
-			text = message.Name + ": " + text
-		}
-		if text != "" {
-			parts = append(parts, aistudio.Part{Text: text})
-		}
+		ordered := buildOrderedMessageParts(message.Name, message.Content, message.Parts)
+		parts := make([]aistudio.Part, 0, len(ordered)+len(message.ToolCalls)+2)
+		parts = append(parts, ordered...)
 		if message.Refusal != "" {
 			parts = append(parts, aistudio.Part{Text: message.Refusal})
 		}
@@ -177,16 +216,13 @@ func buildContentTurn(model string, message Message, sigs *ThoughtSignatureStore
 		return aistudio.Content{Role: aistudio.RoleAssistant, Parts: parts}, nil
 
 	case "user":
-		text := message.Content
-		if message.Name != "" && text != "" {
-			text = message.Name + ": " + text
-		}
-		if text == "" {
+		parts := buildOrderedMessageParts(message.Name, message.Content, message.Parts)
+		if len(parts) == 0 {
 			return aistudio.Content{Role: aistudio.RoleUser, Parts: []aistudio.Part{{Text: " "}}}, nil
 		}
 		return aistudio.Content{
 			Role:  aistudio.RoleUser,
-			Parts: []aistudio.Part{{Text: text}},
+			Parts: parts,
 		}, nil
 
 	default:

@@ -3,13 +3,16 @@
 package core
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Mag1cFall/AIStudio2API/internal/aistudio"
@@ -510,4 +513,390 @@ func TestMagUsesOneRetryBudgetAndKeepsReasoningSingle(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMagImageInputWireEncodingAndOrder(t *testing.T) {
+	const modelID = "gemini-test-vision"
+	pngBytes := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0x00, 0x00, 0x00, 0x0d}
+	jpegBytes := []byte{0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0x00, 0xff, 0xd9}
+
+	tr := &captureTransport{
+		respond: func(_ int, _ aistudio.GenerateRequest, _ []byte) (*aistudio.RPCResponse, error) {
+			f := makeFrame([]any{makeWirePartText("两张图已识别。", false, "")}, 1, []any{260, 12, 272}, "")
+			return wireOK(makeWireStream(f)), nil
+		},
+	}
+	client := newTestMagClient(t, modelID, tr)
+
+	var out strings.Builder
+	res, err := generateMag(context.Background(), client, "test-acct", modelID, []Message{
+		{Role: "system", Content: "请客观描述图片"},
+		{
+			Role:    "user",
+			Name:    "Alice",
+			Content: "对比图一和图二",
+			Parts: []ContentPart{
+				{Text: "对比图一"},
+				{Image: &InlineImage{MIMEType: "image/png", Data: pngBytes, MediaResolution: "MEDIA_RESOLUTION_HIGH"}},
+				{Text: "和图二"},
+				{Image: &InlineImage{MIMEType: "image/jpeg", Data: jpegBytes, MediaResolution: "MEDIA_RESOLUTION_HIGH"}},
+			},
+		},
+		{
+			Role: "assistant",
+			Parts: []ContentPart{
+				{Image: &InlineImage{MIMEType: "image/png", Data: pngBytes}},
+			},
+		},
+		{
+			Role: "user",
+			Parts: []ContentPart{
+				{Image: &InlineImage{MIMEType: "image/jpeg", Data: jpegBytes, MediaResolution: "MEDIA_RESOLUTION_HIGH"}},
+			},
+		},
+	}, GenerateOptions{}, true, nil, func(chunk StreamChunk) error {
+		out.WriteString(chunk.Text)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("vision generateMag failed: %v", err)
+	}
+	if res.FinishReason != "stop" || out.String() != "两张图已识别。" {
+		t.Fatalf("unexpected result: res=%#v text=%q", res, out.String())
+	}
+	if len(tr.inputs) != 1 || len(tr.bodies) != 1 {
+		t.Fatalf("expected 1 upstream call, got %d", len(tr.inputs))
+	}
+
+	contents := tr.inputs[0].Contents
+	if len(contents) != 3 {
+		t.Fatalf("expected 3 turns (user, assistant, user), got %d: %#v", len(contents), contents)
+	}
+	// Turn 0: [text("Alice: 对比图一"), png, text("和图二"), jpeg]
+	if len(contents[0].Parts) != 4 {
+		t.Fatalf("expected 4 ordered parts in turn 0, got %d", len(contents[0].Parts))
+	}
+	if contents[0].Parts[0].Text != "Alice: 对比图一" || contents[0].Parts[2].Text != "和图二" {
+		t.Fatalf("ordered text parts mismatch: %#v", contents[0].Parts)
+	}
+	if contents[0].Parts[1].InlineData == nil || contents[0].Parts[1].InlineData.MIME != "image/png" ||
+		!bytes.Equal(contents[0].Parts[1].InlineData.Data, pngBytes) {
+		t.Fatalf("part 1 png mismatch: %#v", contents[0].Parts[1])
+	}
+	if contents[0].Parts[3].InlineData == nil || contents[0].Parts[3].InlineData.MIME != "image/jpeg" ||
+		!bytes.Equal(contents[0].Parts[3].InlineData.Data, jpegBytes) {
+		t.Fatalf("part 3 jpeg mismatch: %#v", contents[0].Parts[3])
+	}
+	// Turn 1: assistant image-only turn preserved
+	if contents[1].Role != aistudio.RoleAssistant || len(contents[1].Parts) != 1 || contents[1].Parts[0].InlineData == nil {
+		t.Fatalf("assistant image turn not preserved: %#v", contents[1])
+	}
+	// Turn 2: image-only user turn has NO dummy space text part
+	if contents[2].Role != aistudio.RoleUser || len(contents[2].Parts) != 1 || contents[2].Parts[0].InlineData == nil {
+		t.Fatalf("image-only user turn mismatch: %#v", contents[2])
+	}
+
+	// Verify encoded wire JSON actually contains both base64 payloads and MIME types
+	wire := string(tr.bodies[0])
+	if !strings.Contains(wire, `"image/png"`) || !strings.Contains(wire, base64.StdEncoding.EncodeToString(pngBytes)) {
+		t.Fatalf("wire body missing encoded PNG inline data: %s", wire)
+	}
+	if !strings.Contains(wire, `"image/jpeg"`) || !strings.Contains(wire, base64.StdEncoding.EncodeToString(jpegBytes)) {
+		t.Fatalf("wire body missing encoded JPEG inline data: %s", wire)
+	}
+}
+
+type mockDriveTransport struct {
+	captureTransport
+	tokenErr    error
+	uploadErr   error
+	fileExists  func(fileID string) bool
+	uploadCalls atomic.Int32
+}
+
+func (m *mockDriveTransport) DriveFileExists(_ context.Context, _ string, _ string, fileID string) (bool, error) {
+	if m.fileExists != nil {
+		return m.fileExists(fileID), nil
+	}
+	return true, nil
+}
+
+func (m *mockDriveTransport) Do(_ context.Context, req aistudio.RPCRequest) (*aistudio.RPCResponse, error) {
+	switch req.Method {
+	case "GenerateAccessToken":
+		if m.tokenErr != nil {
+			return nil, m.tokenErr
+		}
+		return wireOK(`["ya29.mock-drive-token"]`), nil
+	case "GetAppFolder":
+		return wireOK(`["folder-mock-id"]`), nil
+	default:
+		return nil, errors.New("unexpected RPC method: " + req.Method)
+	}
+}
+
+func (m *mockDriveTransport) UploadDrive(_ context.Context, _ string, _ string, req aistudio.UploadRequest) (aistudio.FileRef, error) {
+	n := m.uploadCalls.Add(1)
+	if m.uploadErr != nil {
+		return aistudio.FileRef{}, m.uploadErr
+	}
+	_, _ = io.Copy(io.Discard, req.Reader)
+	return aistudio.FileRef{
+		ID:   "drive-file-" + string(rune('0'+n)),
+		Name: req.Name,
+		MIME: req.MIME,
+	}, nil
+}
+
+func (m *mockDriveTransport) DownloadDrive(context.Context, string, string, string) (aistudio.MediaStream, error) {
+	return aistudio.MediaStream{}, errors.New("unexpected DownloadDrive")
+}
+
+func (m *mockDriveTransport) DeleteDrive(context.Context, string, string, string) error {
+	return nil
+}
+
+func TestMagImageDriveUploadReuseAndInlineFallback(t *testing.T) {
+	const (
+		accountID = "drive-test-acct"
+		modelID   = "gemini-test-vision"
+	)
+	pngBytes := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0xde, 0xad, 0xbe, 0xef}
+	msg := []Message{{
+		Role: "user",
+		Parts: []ContentPart{
+			{Text: "看图"},
+			{Image: &InlineImage{MIMEType: "image/png", Data: pngBytes}},
+		},
+	}}
+
+	newEnv := func(tokenErr, uploadErr error) (*mockDriveTransport, *aistudio.AccountPool, *aistudio.Client, *aistudio.PooledService) {
+		tr := &mockDriveTransport{tokenErr: tokenErr, uploadErr: uploadErr}
+		tr.respond = func(_ int, _ aistudio.GenerateRequest, _ []byte) (*aistudio.RPCResponse, error) {
+			return wireOK(makeWireStream(makeFrame([]any{makeWirePartText("OK", false, "")}, 1, []any{20, 2, 22}, ""))), nil
+		}
+		acct := &aistudio.Account{
+			ID:     accountID,
+			Config: aistudio.DefaultAccountConfig(accountID),
+			Models: []aistudio.Model{{ID: modelID, Methods: []string{"generateContent"}}},
+			State:  aistudio.AccountReady,
+		}
+		pool := aistudio.NewAccountPool([]*aistudio.Account{acct}, 1)
+		client := aistudio.NewClient(aistudio.ClientOptions{
+			Transport:       tr,
+			Protected:       tr,
+			ContextProvider: aistudio.NewPoolRequestContextProvider(pool),
+		})
+		client.CompanionSetOfflineModel(accountID, modelID)
+		pooled := aistudio.NewPooledService(pool, client)
+		return tr, pool, client, pooled
+	}
+
+	t.Run("uploads once and reuses cached Drive file on next turn", func(t *testing.T) {
+		tr, pool, client, pooled := newEnv(nil, nil)
+		for turn := 0; turn < 2; turn++ {
+			lease, err := pool.AcquireAccount(context.Background(), accountID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := aistudio.ContextWithAccountLease(context.Background(), lease)
+			_, err = generateMagWithMedia(ctx, client, pooled, accountID, modelID, msg, GenerateOptions{}, true, nil, func(StreamChunk) error { return nil })
+			_ = lease.Release()
+			if err != nil {
+				t.Fatalf("turn %d failed: %v", turn, err)
+			}
+		}
+		if got := tr.uploadCalls.Load(); got != 1 {
+			t.Fatalf("expected 1 Drive upload reused across 2 turns, got %d", got)
+		}
+		for i, body := range tr.bodies {
+			if !strings.Contains(string(body), "drive-file-1") {
+				t.Fatalf("turn %d wire missing Drive file ID: %s", i, body)
+			}
+		}
+	})
+
+	t.Run("falls back to inline base64 when Drive authorization is missing", func(t *testing.T) {
+		unauth := &aistudio.RPCError{
+			Method:     "GenerateAccessToken",
+			StatusCode: http.StatusUnauthorized,
+			Code:       16,
+			Message:    "unauthorized_client",
+		}
+		tr, pool, client, pooled := newEnv(unauth, nil)
+		lease, err := pool.AcquireAccount(context.Background(), accountID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx := aistudio.ContextWithAccountLease(context.Background(), lease)
+		_, err = generateMagWithMedia(ctx, client, pooled, accountID, modelID, msg, GenerateOptions{}, true, nil, func(StreamChunk) error { return nil })
+		_ = lease.Release()
+		if err != nil {
+			t.Fatalf("expected inline fallback on missing Drive auth, got err: %v", err)
+		}
+		if tr.uploadCalls.Load() != 0 {
+			t.Fatalf("expected 0 UploadDrive calls when token unauthorized, got %d", tr.uploadCalls.Load())
+		}
+		if !strings.Contains(string(tr.bodies[0]), base64.StdEncoding.EncodeToString(pngBytes)) {
+			t.Fatalf("wire body missing inline PNG fallback payload: %s", tr.bodies[0])
+		}
+	})
+
+	t.Run("falls back to inline base64 when Drive storage quota is exceeded", func(t *testing.T) {
+		quotaErr := &aistudio.RPCError{
+			Method:     "DriveUpload",
+			StatusCode: http.StatusForbidden,
+			Message:    `{"error":{"errors":[{"reason":"storageQuotaExceeded"}]}}`,
+		}
+		tr, pool, client, pooled := newEnv(nil, quotaErr)
+		lease, err := pool.AcquireAccount(context.Background(), accountID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx := aistudio.ContextWithAccountLease(context.Background(), lease)
+		_, err = generateMagWithMedia(ctx, client, pooled, accountID, modelID, msg, GenerateOptions{}, true, nil, func(StreamChunk) error { return nil })
+		_ = lease.Release()
+		if err != nil {
+			t.Fatalf("expected inline fallback on storageQuotaExceeded, got err: %v", err)
+		}
+		if !strings.Contains(string(tr.bodies[0]), base64.StdEncoding.EncodeToString(pngBytes)) {
+			t.Fatalf("wire body missing inline PNG fallback payload: %s", tr.bodies[0])
+		}
+	})
+
+	t.Run("stale cached Drive file 404 unbinds and transparently re-uploads on same request", func(t *testing.T) {
+		for _, mode := range []string{"sync_rpc_404", "stream_trailer_event_404"} {
+			t.Run(mode, func(t *testing.T) {
+				tr, pool, client, pooled := newEnv(nil, nil)
+				tr.fileExists = func(fileID string) bool { return fileID != "drive-file-1" }
+				genCalls := 0
+				tr.respond = func(_ int, _ aistudio.GenerateRequest, body []byte) (*aistudio.RPCResponse, error) {
+					genCalls++
+					// Turn 1 (genCalls==1) succeeds with drive-file-1; Turn 2 first attempt (genCalls==2) gets 404 on stale drive-file-1;
+					// Turn 2 automatic re-upload attempt (genCalls==3) receives drive-file-2 and succeeds!
+					if genCalls == 2 {
+						if mode == "stream_trailer_event_404" {
+							// HTTP 200 stream whose RPC trailer returns gRPC NOT_FOUND (5) -> EventError
+							return wireOK(`[[],[5,"File not found: drive-file-1"]]`), nil
+						}
+						return nil, &aistudio.RPCError{
+							Method:     "GenerateContent",
+							StatusCode: http.StatusNotFound,
+							Code:       5,
+							Message:    "File not found: drive-file-1",
+						}
+					}
+					return wireOK(makeWireStream(makeFrame([]any{makeWirePartText("OK", false, "")}, 1, []any{20, 2, 22}, ""))), nil
+				}
+				for turn := 0; turn < 2; turn++ {
+					lease, err := pool.AcquireAccount(context.Background(), accountID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					ctx := aistudio.ContextWithAccountLease(context.Background(), lease)
+					_, err = generateMagWithMedia(ctx, client, pooled, accountID, modelID, msg, GenerateOptions{}, true, nil, func(StreamChunk) error { return nil })
+					_ = lease.Release()
+					if err != nil {
+						t.Fatalf("mode=%s turn %d failed: %v", mode, turn, err)
+					}
+				}
+				if got := tr.uploadCalls.Load(); got != 2 {
+					t.Fatalf("mode=%s expected stale Drive file to trigger re-upload (2 uploads total), got %d", mode, got)
+				}
+				if !strings.Contains(string(tr.bodies[len(tr.bodies)-1]), "drive-file-2") {
+					t.Fatalf("mode=%s expected final wire request to use re-uploaded drive-file-2: %s", mode, tr.bodies[len(tr.bodies)-1])
+				}
+			})
+		}
+	})
+
+	t.Run("CompanionClearInlineMediaCache forces fresh Drive upload on next turn", func(t *testing.T) {
+		tr, pool, client, pooled := newEnv(nil, nil)
+		for turn := 0; turn < 2; turn++ {
+			if turn == 1 {
+				aistudio.CompanionClearInlineMediaCache(pool, accountID)
+			}
+			lease, err := pool.AcquireAccount(context.Background(), accountID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := aistudio.ContextWithAccountLease(context.Background(), lease)
+			_, err = generateMagWithMedia(ctx, client, pooled, accountID, modelID, msg, GenerateOptions{}, true, nil, func(StreamChunk) error { return nil })
+			_ = lease.Release()
+			if err != nil {
+				t.Fatalf("turn %d failed: %v", turn, err)
+			}
+		}
+		if got := tr.uploadCalls.Load(); got != 2 {
+			t.Fatalf("expected ClearInlineMediaCache to force 2nd upload, got %d", got)
+		}
+	})
+
+	t.Run("Drive 403/401 errors fall back to inline base64 without falsely expiring session or poisoning model", func(t *testing.T) {
+		for _, tc := range []struct {
+			name      string
+			uploadErr error
+		}{
+			{"DriveUpload 403 disabled", &aistudio.RPCError{Method: "DriveUpload", StatusCode: http.StatusForbidden, Message: "drive disabled"}},
+			{"DriveUploadInit 403", &aistudio.RPCError{Method: "DriveUploadInit", StatusCode: http.StatusForbidden, Message: "accessNotConfigured"}},
+			{"DriveUpload 401 non-unauthorized_client", &aistudio.RPCError{Method: "DriveUpload", StatusCode: http.StatusUnauthorized, Message: "invalid_token"}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				tr, pool, client, pooled := newEnv(nil, tc.uploadErr)
+				lease, err := pool.AcquireAccount(context.Background(), accountID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ctx := aistudio.ContextWithAccountLease(context.Background(), lease)
+				_, err = generateMagWithMedia(ctx, client, pooled, accountID, modelID, msg, GenerateOptions{}, true, nil, func(StreamChunk) error { return nil })
+				_ = lease.Release()
+				if err != nil {
+					t.Fatalf("expected inline fallback on %s, got err: %v", tc.name, err)
+				}
+				if !strings.Contains(string(tr.bodies[0]), base64.StdEncoding.EncodeToString(pngBytes)) {
+					t.Fatalf("expected inline PNG fallback on wire for %s", tc.name)
+				}
+			})
+		}
+
+		// If the Google session itself truly expired, GenerateContent 401 still returns ErrAccountExpired.
+		tr, pool, client, pooled := newEnv(&aistudio.RPCError{Method: "GenerateAccessToken", StatusCode: http.StatusUnauthorized, Message: "session expired"}, nil)
+		tr.respond = func(_ int, _ aistudio.GenerateRequest, _ []byte) (*aistudio.RPCResponse, error) {
+			return nil, &aistudio.RPCError{Method: "GenerateContent", StatusCode: http.StatusUnauthorized, Code: 16, Message: "unauthenticated"}
+		}
+		lease, err := pool.AcquireAccount(context.Background(), accountID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx := aistudio.ContextWithAccountLease(context.Background(), lease)
+		_, err = generateMagWithMedia(ctx, client, pooled, accountID, modelID, msg, GenerateOptions{}, true, nil, func(StreamChunk) error { return nil })
+		_ = lease.Release()
+		if !errors.Is(err, ErrAccountExpired) {
+			t.Fatalf("expected true GenerateContent 401 to still return ErrAccountExpired, got %v", err)
+		}
+	})
+
+	t.Run("all Drive RPC methods are excluded from model permission and auth misclassification", func(t *testing.T) {
+		methods := []string{
+			"DriveUpload", "DriveDownload", "DriveDelete", "DriveDiscovery",
+			"DriveGet", "DriveUploadInit", "DriveUploadChunk",
+			"GetAppFolder", "GenerateAccessToken",
+		}
+		for _, method := range methods {
+			err403 := &aistudio.RPCError{Method: method, StatusCode: http.StatusForbidden, Code: 7, Message: "permission denied"}
+			if !aistudio.CompanionIsDriveMediaError(err403) {
+				t.Fatalf("%s 403 must match CompanionIsDriveMediaError", method)
+			}
+			if aistudio.CompanionIsModelPermissionError(err403) || aistudio.CompanionIsTransientPermissionError(err403) {
+				t.Fatalf("%s 403 must not be classified as model permission error", method)
+			}
+			err401 := &aistudio.RPCError{Method: method, StatusCode: http.StatusUnauthorized, Code: 16, Message: "invalid_token"}
+			if !aistudio.CompanionIsDriveMediaError(err401) {
+				t.Fatalf("%s 401 must match CompanionIsDriveMediaError", method)
+			}
+			if aistudio.CompanionIsAuthError(err401) {
+				t.Fatalf("%s 401 must not directly expire primary account session", method)
+			}
+		}
+	})
 }

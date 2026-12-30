@@ -564,8 +564,14 @@ public final class OfflineProbe extends Instrumentation {
             "{\"model\":\"ais-offline\",\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"a\"}}],\"tool_choice\":{\"type\":\"function\",\"function\":{\"name\":\"missing\"}},\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", 10000);
         check(badChoice.contains(" 400 ") && badChoice.contains("invalid_input"), "undeclared tool_choice not rejected: " + badChoice);
         String badMedia = readRawOnline("/v1/chat/completions", key,
+            "{\"model\":\"ais-offline\",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"input_audio\",\"input_audio\":{\"data\":\"AAAA\",\"format\":\"wav\"}}]}]}", 10000);
+        check(badMedia.contains(" 400 ") && badMedia.contains("unsupported_content_type"), "unsupported audio block not rejected: " + badMedia);
+        String badImageUrl = readRawOnline("/v1/chat/completions", key,
             "{\"model\":\"ais-offline\",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"image_url\",\"image_url\":{\"url\":\"https://example.invalid/x.png\"}}]}]}", 10000);
-        check(badMedia.contains(" 400 ") && badMedia.contains("unsupported_content_type"), "multimodal block not rejected: " + badMedia);
+        check(badImageUrl.contains(" 400 ") && badImageUrl.contains("unsupported_image_url"), "remote image url not rejected: " + badImageUrl);
+        String okImage = readRawOnline("/v1/chat/completions", key,
+            "{\"model\":\"ais-offline\",\"stream\":false,\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"看图\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==\"}}]}]}", 10000);
+        check(okImage.contains(" 200 ") && okImage.contains("本地响应🙂"), "base64 image input failed: " + okImage);
 
         // 3. Quota 429 & Truncation error terminal without [DONE]
         String quota = readRawOnline("/v1/chat/completions", key,

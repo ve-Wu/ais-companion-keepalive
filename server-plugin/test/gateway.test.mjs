@@ -22,6 +22,9 @@ const REAL_SERVICE_CANDIDATES = [
 ];
 
 async function resolveRealServiceExe() {
+  if (process.env.AIS_TEST_SERVICE_BINARY && (await fileExists(process.env.AIS_TEST_SERVICE_BINARY))) {
+    return process.env.AIS_TEST_SERVICE_BINARY;
+  }
   for (const candidate of REAL_SERVICE_CANDIDATES) {
     if (await fileExists(candidate)) {
       return candidate;
@@ -906,8 +909,8 @@ test('LoopbackGateway (Review Focus #3): zero-buffer SSE streaming + mid-stream 
     });
     assert.ok(wakeCommands.includes('termux-wake-unlock'));
 
-    // Also verify 413 body_too_large (> 8 MiB) does not wake or leak WakeLock
-    const hugeBody = Buffer.alloc(8 * 1024 * 1024 + 1024, 0x61);
+    // Also verify 413 body_too_large (> 32 MiB) does not wake or leak WakeLock
+    const hugeBody = Buffer.alloc(32 * 1024 * 1024 + 1024, 0x61);
     const oversizedRes = await rawHttpRequest({
       port,
       method: 'POST',
@@ -1356,7 +1359,7 @@ rl.on('close', () => {
   }
 });
 
-test('LoopbackGateway: edge-case resilience (abort during wake, upstream mid-SSE crash, chunked >8MiB, cookie strip)', async () => {
+test('LoopbackGateway: edge-case resilience (abort during wake, upstream mid-SSE crash, chunked >32MiB, cookie strip)', async () => {
   const store = createFakeStore();
   const wakeLock = createSpyWakeLock();
   const engineManager = createFakeEngineManager(true);
@@ -1485,7 +1488,30 @@ test('LoopbackGateway: edge-case resilience (abort during wake, upstream mid-SSE
       { timeoutMs: 500, label: 'cleanup after upstream mid-stream crash' },
     );
 
-    // 4. Chunked transfer encoding > 8 MiB (no Content-Length) -> 413 body_too_large
+    // 3b. > 8 MiB (9 MiB) multimodal image payload passes through cleanly under 32 MiB limit
+    crashMidStream = false;
+    const mediumBody = Buffer.from(
+      JSON.stringify({
+        model: 'ais-offline',
+        stream: false,
+        messages: [{ role: 'user', content: 'x'.repeat(9 * 1024 * 1024) }],
+      }),
+    );
+    const mediumRes = await rawHttpRequest({
+      port,
+      method: 'POST',
+      path: '/v1/chat/completions',
+      headers: {
+        Host: `127.0.0.1:${port}`,
+        Authorization: `Bearer ${store.getPairingKey()}`,
+        'Content-Type': 'application/json',
+        'Content-Length': String(mediumBody.length),
+      },
+      body: mediumBody,
+    });
+    assert.equal(mediumRes.statusCode, 200);
+
+    // 4. Chunked transfer encoding > 32 MiB (no Content-Length) -> 413 body_too_large
     const chunkedRes = await new Promise((resolve, reject) => {
       const req = http.request(
         {
@@ -1512,7 +1538,7 @@ test('LoopbackGateway: edge-case resilience (abort during wake, upstream mid-SSE
       );
       req.on('error', reject);
       const chunk = Buffer.alloc(1024 * 1024, 0x62);
-      for (let i = 0; i < 9; i += 1) {
+      for (let i = 0; i < 33; i += 1) {
         req.write(chunk);
       }
       req.end();
@@ -1598,6 +1624,53 @@ test('LoopbackGateway: real ais-service.exe smoke test (lazy wake + /v1/models +
     const fullSse = await sseResp.text();
     assert.ok(fullSse.includes('data: '), 'Expected SSE data frames');
     assert.ok(fullSse.includes('[DONE]'), 'Expected SSE [DONE] terminator');
+
+    // Real base64 image input via gateway -> ais-service.exe (and remote URL 400 rejection)
+    const pngB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const visionResp = await fetch(`http://127.0.0.1:${port}/v1/chat/completions`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${store.getPairingKey()}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: 'ais-offline',
+        stream: false,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: 'gateway vision' },
+              { type: 'image_url', image_url: { url: `data:image/png;base64,${pngB64}`, detail: 'high' } },
+            ],
+          },
+        ],
+      }),
+    });
+    assert.equal(visionResp.status, 200);
+    const visionJson = await visionResp.json();
+    assert.ok(visionJson?.choices?.[0]?.message?.content?.includes('本地响应'));
+
+    const remoteImgResp = await fetch(`http://127.0.0.1:${port}/v1/chat/completions`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${store.getPairingKey()}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: 'ais-offline',
+        stream: false,
+        messages: [
+          {
+            role: 'user',
+            content: [{ type: 'image_url', image_url: { url: 'https://example.invalid/a.png' } }],
+          },
+        ],
+      }),
+    });
+    assert.equal(remoteImgResp.status, 400);
+    const remoteImgJson = await remoteImgResp.json();
+    assert.equal(remoteImgJson?.error?.code, 'unsupported_image_url');
 
     // /health now reflects real running ais-service.exe
     const postHealth = await rawHttpRequest({

@@ -86,7 +86,7 @@ var errorCatalog = []ErrorExplanation{
 		HTTPStatus: http.StatusBadRequest,
 		Category:   "model",
 		Title:      "模型或协议能力不支持",
-		Message:    "所选模型不支持请求中使用的扩展能力（如工具调用），或请求包含当前版本不支持的功能（如多模态）。",
+		Message:    "所选模型不支持请求中使用的扩展能力（如工具调用），或请求包含当前版本不支持的功能（如音频/视频/文件多模态或非函数工具）。",
 		Suggestion: "请切换支持对应能力的模型，或关闭当前预设中的不支持项后重试。",
 	},
 	{
@@ -327,13 +327,17 @@ func ExplainError(code string) ErrorExplanation {
 		return ErrorExplanation{Code: normalized, HTTPStatus: http.StatusForbidden, Category: "account", Title: "离线测试会话未就绪", Message: "离线测试会话未启动或已结束。", Suggestion: "请在伴侣中重新启动离线测试会话。"}
 	case "client_write_failed":
 		return ErrorExplanation{Code: normalized, HTTPStatus: 499, Category: "request", Title: "客户端写入中断", Message: "向本地客户端写回响应时连接已断开。", Suggestion: "如非主动取消，请检查宿主客户端连接状态后重试。"}
-	case "invalid_input", "invalid_json", "invalid_settings", "context_length_exceeded", "unsupported_content_type", "unsupported_tool_type", "unsupported_tool_choice":
+	case "invalid_input", "invalid_json", "invalid_settings", "context_length_exceeded", "unsupported_content_type", "unsupported_image_url", "unsupported_tool_type", "unsupported_tool_choice":
 		title := "请求参数无效"
 		message := "请检查模型、消息和生成参数后重试。"
 		if base == "context_length_exceeded" {
 			title, message = "上下文过长", "请缩短上下文后重试。"
 		} else if base == "invalid_settings" {
 			title, message = "启动配置无效", "伴侣工作进程启动配置格式错误。"
+		} else if base == "unsupported_content_type" {
+			title, message = "内容块类型不受支持", "当前仅支持文本、base64 图片（image_url/input_image）与工具消息，暂不支持音频、视频或通用文件块。"
+		} else if base == "unsupported_image_url" {
+			title, message = "图片地址格式不受支持", "伴侣仅支持 base64 data:image/... 格式的图片输入，不会代为拉取远程 HTTP/HTTPS 图片链接。"
 		}
 		return ErrorExplanation{Code: normalized, HTTPStatus: http.StatusBadRequest, Category: "request", Title: title, Message: message}
 	}

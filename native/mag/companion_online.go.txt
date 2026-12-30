@@ -230,6 +230,50 @@ func CompanionClearModelTurns(client *Client) {
 	client.turns.order.Init()
 }
 
+// CompanionClearInlineMediaCache wipes cached in-memory inline-media Drive file
+// bindings for accountID so ClearSessionCache forces fresh uploads on the next request.
+func CompanionClearInlineMediaCache(pool *AccountPool, accountID string) {
+	if pool == nil || accountID == "" {
+		return
+	}
+	pool.mu.Lock()
+	account := pool.byID[strings.TrimSpace(accountID)]
+	pool.mu.Unlock()
+	if account == nil {
+		return
+	}
+	account.runtimeMu.Lock()
+	defer account.runtimeMu.Unlock()
+	pool.mu.Lock()
+	defer pool.mu.Unlock()
+	if pool.byID[account.ID] != account {
+		return
+	}
+	for id, binding := range account.runtime.Resources {
+		if binding.Kind != "inline-media" {
+			continue
+		}
+		delete(account.runtime.Resources, id)
+		if pool.resources[id] == account.ID {
+			delete(pool.resources, id)
+		}
+	}
+}
+
+// CompanionForgetMissingInlineMedia removes stale cached Drive inline-media bindings
+// when GenerateContent fails with 404 on a reused Drive file ID. Returns true when
+// at least one reused file was confirmed missing and unbound so the caller may re-upload.
+func CompanionForgetMissingInlineMedia(ctx context.Context, copies *TemporaryFileCopies, cause error) bool {
+	if copies == nil || len(copies.reused) == 0 || copies.client == nil {
+		return false
+	}
+	if _, ok := copies.client.transport.(DriveFileChecker); !ok {
+		return false
+	}
+	forgotten, _ := copies.ForgetMissingInlineMedia(ctx, cause)
+	return forgotten
+}
+
 // CompanionForgetAccountPageRuns removes recorded pageRuns entries for accountID
 // so a failed GenerateContent attempt followed by a same-account bounded retry
 // runs as a normal RunProof instead of being misclassified as an in-page Rerun
@@ -311,17 +355,47 @@ func CompanionBootstrapModel() string {
 
 // CompanionIsAuthError reports whether err indicates an expired or invalid Google session.
 func CompanionIsAuthError(err error) bool {
-	if err == nil {
+	if err == nil || driveAuthorizationMissing(err) {
+		return false
+	}
+	var rpcErr *RPCError
+	if errors.As(err, &rpcErr) && isDriveMediaRPC(rpcErr.Method) {
 		return false
 	}
 	if errors.Is(err, camoufoxnative.ErrAuthenticationRequired) || DefinitiveAuthenticationFailure(err) {
 		return true
 	}
-	var rpcErr *RPCError
 	if errors.As(err, &rpcErr) && rpcErr.HTTPStatus() == http.StatusUnauthorized {
 		return true
 	}
 	return false
+}
+
+func isDriveMediaRPC(method string) bool {
+	switch method {
+	case "DriveUpload", "DriveDownload", "DriveDelete", "DriveDiscovery",
+		"DriveGet", "DriveUploadInit", "DriveUploadChunk",
+		"GetAppFolder", "GenerateAccessToken":
+		return true
+	default:
+		return false
+	}
+}
+
+// CompanionIsDriveMediaError reports whether err is a Drive media authorization
+// or permission failure (401/403/RPC 7/16) rather than a network/cancel error.
+// On Playground, callers may safely fall back to sending inline base64 images so
+// Drive restrictions never falsely log out a valid session or poison a model.
+func CompanionIsDriveMediaError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var rpcErr *RPCError
+	if !errors.As(err, &rpcErr) || !isDriveMediaRPC(rpcErr.Method) {
+		return false
+	}
+	st := rpcErr.HTTPStatus()
+	return st == http.StatusUnauthorized || st == http.StatusForbidden || rpcErr.Code == 7 || rpcErr.Code == 16
 }
 
 // CompanionIsRestrictedError reports whether err indicates Google restricted
@@ -380,7 +454,7 @@ func CompanionIsTransientPermissionError(err error) bool {
 		return false
 	}
 	var rpcErr *RPCError
-	if !errors.As(err, &rpcErr) {
+	if !errors.As(err, &rpcErr) || isDriveMediaRPC(rpcErr.Method) {
 		return false
 	}
 	if rpcErr.StatusCode != http.StatusForbidden || rpcErr.Code != 7 || rpcErr.accessDenial() != nil {
@@ -434,7 +508,7 @@ func CompanionIsModelPermissionError(err error) bool {
 		return false
 	}
 	var rpcErr *RPCError
-	if errors.As(err, &rpcErr) {
+	if errors.As(err, &rpcErr) && !isDriveMediaRPC(rpcErr.Method) {
 		return rpcErr.HTTPStatus() == http.StatusForbidden || rpcErr.Code == 7
 	}
 	return false

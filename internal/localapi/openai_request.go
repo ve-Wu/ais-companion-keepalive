@@ -196,6 +196,8 @@ func parseMessages(raw []rawMessage) ([]core.Message, *requestValidationError) {
 	}
 	messages := make([]core.Message, 0, len(raw))
 	hasTurn := false
+	totalImages := 0
+	totalImageBytes := 0
 	for _, m := range raw {
 		switch m.Role {
 		case "user", "assistant", "tool", "function":
@@ -207,13 +209,14 @@ func parseMessages(raw []rawMessage) ([]core.Message, *requestValidationError) {
 				message: fmt.Sprintf("Unsupported message role %q.", m.Role),
 			}
 		}
-		text, verr := extractMessageText(m.Content)
+		text, parts, verr := parseMessageContent(m.Role, m.Content, &totalImages, &totalImageBytes)
 		if verr != nil {
 			return nil, verr
 		}
 		msg := core.Message{
 			Role:       m.Role,
 			Content:    text,
+			Parts:      parts,
 			Refusal:    m.Refusal,
 			Name:       strings.TrimSpace(m.Name),
 			ToolCallID: strings.TrimSpace(m.ToolCallID),
@@ -269,8 +272,8 @@ func parseMessages(raw []rawMessage) ([]core.Message, *requestValidationError) {
 					Arguments: m.FunctionCall.Arguments,
 				}
 			}
-			if strings.TrimSpace(msg.Content) == "" && strings.TrimSpace(msg.Refusal) == "" && len(msg.ToolCalls) == 0 && msg.FunctionCall == nil {
-				return nil, &requestValidationError{code: "invalid_input", message: "assistant messages require content, a refusal, or a tool call."}
+			if strings.TrimSpace(msg.Content) == "" && strings.TrimSpace(msg.Refusal) == "" && !msg.HasImages() && len(msg.ToolCalls) == 0 && msg.FunctionCall == nil {
+				return nil, &requestValidationError{code: "invalid_input", message: "assistant messages require content, an image, a refusal, or a tool call."}
 			}
 		}
 		messages = append(messages, msg)
@@ -284,51 +287,97 @@ func parseMessages(raw []rawMessage) ([]core.Message, *requestValidationError) {
 	return messages, nil
 }
 
-func extractMessageText(raw json.RawMessage) (string, *requestValidationError) {
+func parseMessageContent(role string, raw json.RawMessage, totalImages *int, totalImageBytes *int) (string, []core.ContentPart, *requestValidationError) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return "", nil
+		return "", nil, nil
 	}
 	if trimmed[0] == '"' {
 		var text string
 		if json.Unmarshal(trimmed, &text) != nil {
-			return "", &requestValidationError{code: "invalid_input", message: "Message content string is invalid JSON."}
+			return "", nil, &requestValidationError{code: "invalid_input", message: "Message content string is invalid JSON."}
 		}
-		return text, nil
+		return text, nil, nil
 	}
 	if trimmed[0] == '[' {
-		var parts []struct {
-			Type    string `json:"type"`
-			Text    string `json:"text"`
-			Refusal string `json:"refusal"`
+		var rawParts []struct {
+			Type     string          `json:"type"`
+			Text     string          `json:"text"`
+			Refusal  string          `json:"refusal"`
+			Detail   string          `json:"detail"`
+			ImageURL json.RawMessage `json:"image_url"`
 		}
-		if json.Unmarshal(trimmed, &parts) != nil {
-			return "", &requestValidationError{code: "invalid_input", message: "Message content array is invalid JSON."}
+		if json.Unmarshal(trimmed, &rawParts) != nil {
+			return "", nil, &requestValidationError{code: "invalid_input", message: "Message content array is invalid JSON."}
 		}
 		var sb strings.Builder
-		for _, part := range parts {
+		parts := make([]core.ContentPart, 0, len(rawParts))
+		hasImages := false
+		for _, part := range rawParts {
 			switch part.Type {
 			case "", "text", "input_text", "output_text":
-				sb.WriteString(part.Text)
+				if part.Text != "" {
+					sb.WriteString(part.Text)
+					parts = append(parts, core.ContentPart{Text: part.Text})
+				}
 			case "refusal":
-				sb.WriteString(part.Refusal)
+				if part.Refusal != "" {
+					sb.WriteString(part.Refusal)
+					parts = append(parts, core.ContentPart{Text: part.Refusal})
+				}
+			case "image_url", "input_image":
+				switch role {
+				case "system", "developer":
+					return "", nil, &requestValidationError{
+						code:    "unsupported_content_type",
+						message: "system and developer messages must contain text only.",
+					}
+				case "tool", "function":
+					return "", nil, &requestValidationError{
+						code:    "unsupported_content_type",
+						message: "tool and function messages do not support image content blocks.",
+					}
+				}
+				if *totalImages >= maxImagesPerRequest {
+					return "", nil, &requestValidationError{
+						code:    "invalid_input",
+						message: fmt.Sprintf("Request exceeds the maximum of %d images.", maxImagesPerRequest),
+					}
+				}
+				img, verr := parseOpenAIImageBlock(part.Type, role, part.ImageURL, part.Detail, maxTotalImageBytes-*totalImageBytes)
+				if verr != nil {
+					return "", nil, verr
+				}
+				*totalImages++
+				*totalImageBytes += len(img.Data)
+				if *totalImageBytes > maxTotalImageBytes {
+					return "", nil, &requestValidationError{
+						code:    "invalid_input",
+						message: fmt.Sprintf("Total decoded image size exceeds the %d MiB limit.", maxTotalImageBytes>>20),
+					}
+				}
+				hasImages = true
+				parts = append(parts, core.ContentPart{Image: img})
 			default:
-				return "", &requestValidationError{
+				return "", nil, &requestValidationError{
 					code:    "unsupported_content_type",
-					message: fmt.Sprintf("Unsupported message content block type %q; this version supports text and tool messages only.", part.Type),
+					message: fmt.Sprintf("Unsupported message content block type %q; this version supports text, image_url/input_image (data:image/...), and tool messages only.", part.Type),
 				}
 			}
 		}
-		return sb.String(), nil
+		if !hasImages {
+			return sb.String(), nil, nil
+		}
+		return sb.String(), parts, nil
 	}
 	// Some clients pass a raw JSON object directly in a tool message's content.
 	if trimmed[0] == '{' {
 		var compact bytes.Buffer
 		if json.Compact(&compact, trimmed) == nil {
-			return compact.String(), nil
+			return compact.String(), nil, nil
 		}
 	}
-	return "", &requestValidationError{code: "invalid_input", message: "Message content must be a string, array of text blocks, or null."}
+	return "", nil, &requestValidationError{code: "invalid_input", message: "Message content must be a string, array of content blocks, or null."}
 }
 
 func parseStopSequences(raw json.RawMessage) ([]string, *requestValidationError) {

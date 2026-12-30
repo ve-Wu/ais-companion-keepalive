@@ -53,7 +53,8 @@
 - **工具调用预设**：支持标准 `tools` / `tool_choice`（`auto` / `none` / `required` / 指定工具 / `allowed_tools`）/ `parallel_tool_calls` 与旧式 `functions` / `function_call`，流式与非流式均可返回完整 `tool_calls` 与 `finish_reason: "tool_calls"`。
 - **SillyTavern 工具调用设置**：建议在 ST 的 Chat Completion 设置中开启 Function Calling，并将 Prompt Post-Processing 设为 `None` 或带工具保留的模式（`Semi-strict (with tools)` / `Strict (with tools)`），避免历史 `tool_calls` 与 `role: tool` 消息被前端剥离。
 - **思考签名与多轮历史**：伴侣自动兼容 ST 回传的 `signature`、Google 扩展 `extra_content.google.thought_signature`，并在进程内自动恢复被客户端省略的思考签名与上游 `turnToken`。
-- **结构化输出与 Token 统计**：支持 `response_format`（`text` / `json_object` / `json_schema`）与 `stream_options.include_usage`；诊断与历史统一区分 `upstream`、`estimated`、`unavailable`。当前版本仅支持文本与工具协议，发送图片/音频等多模态内容块会返回明确的 HTTP 400 `unsupported_content_type`。
+- **图片输入（Vision）**：支持 OpenAI 标准 `image_url`（对象或字符串形式）与 `input_image` 内容块（支持 `data:image/...;base64,...` 形式的 PNG / JPEG / WebP / GIF / BMP / TIFF / HEIC / HEIF；`assistant` 历史轮次支持 PNG / JPEG / WebP / GIF 转 PNG / HEIC / HEIF，不含 BMP/TIFF），自动按魔数识别真实图片格式、GIF 首帧转 PNG（单图上限 20 MiB、总解码上限 20 MiB、最多 32 张、单请求体上限 32 MiB）。在线 Playground 通道自动复用 Google Drive 上传并在 Drive 无授权/配额满/权限受限时自动回退内联发送，复用文件失效 404 时自动重传。`detail` 在 Playground 通道内多图设置一致时统一映射为 Gemini `mediaResolution`（混合不同显式 `detail` 或走 Interaction 路由时回退模型默认分辨率）。出于本地安全边界，远程 HTTP/HTTPS 图片链接返回 HTTP 400 `unsupported_image_url`，音频/视频/通用文件块仍返回 HTTP 400 `unsupported_content_type`。
+- **结构化输出与 Token 统计**：支持 `response_format`（`text` / `json_object` / `json_schema`）与 `stream_options.include_usage`；诊断与历史统一区分 `upstream`、`estimated`、`unavailable`。
 
 ## v0.5.3 自定义端口与请求队列说明
 

@@ -87,15 +87,51 @@ type ResponseFormat struct {
 	Strict      *bool           `json:"strict,omitempty"`
 }
 
+// InlineImage holds a decoded raster image attached to a conversation turn.
+type InlineImage struct {
+	MIMEType        string `json:"mime_type"`
+	Data            []byte `json:"data"`
+	MediaResolution string `json:"media_resolution,omitempty"`
+}
+
+// ContentPart represents one ordered text or inline-image segment inside a
+// conversation turn. When Message.Parts is empty, Message.Content is used.
+type ContentPart struct {
+	Text  string       `json:"text,omitempty"`
+	Image *InlineImage `json:"image,omitempty"`
+}
+
 // Message is a normalized OpenAI Chat Completions turn.
 type Message struct {
-	Role         string     `json:"role"`
-	Content      string     `json:"content"`
-	Refusal      string     `json:"refusal,omitempty"`
-	Name         string     `json:"name,omitempty"`
-	ToolCallID   string     `json:"tool_call_id,omitempty"`
-	ToolCalls    []ToolCall `json:"tool_calls,omitempty"`
-	FunctionCall *ToolCall  `json:"function_call,omitempty"`
+	Role         string        `json:"role"`
+	Content      string        `json:"content"`
+	Parts        []ContentPart `json:"parts,omitempty"`
+	Refusal      string        `json:"refusal,omitempty"`
+	Name         string        `json:"name,omitempty"`
+	ToolCallID   string        `json:"tool_call_id,omitempty"`
+	ToolCalls    []ToolCall    `json:"tool_calls,omitempty"`
+	FunctionCall *ToolCall     `json:"function_call,omitempty"`
+}
+
+// HasImages reports whether the message contains at least one inline image part.
+func (m Message) HasImages() bool {
+	for _, part := range m.Parts {
+		if part.Image != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// ImageCount returns the number of inline image parts in the message.
+func (m Message) ImageCount() int {
+	count := 0
+	for _, part := range m.Parts {
+		if part.Image != nil {
+			count++
+		}
+	}
+	return count
 }
 
 // GenerateOptions carries generation, tool, thinking, and structured-output

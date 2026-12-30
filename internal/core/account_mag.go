@@ -206,10 +206,12 @@ func ConnectOnlineAccount(ctx context.Context, input []byte, cfg RuntimeConfig) 
 		return AccountNetworkError, nil
 	}
 
+	pooled := aistudio.NewPooledService(pool, client)
 	rt := &onlineAccountRuntime{
 		account:            account,
 		pool:               pool,
 		client:             client,
+		pooled:             pooled,
 		httpTransport:      httpTransport,
 		protectedTransport: protectedTransport,
 		provider:           provider,
@@ -585,6 +587,7 @@ type onlineAccountRuntime struct {
 	account            *aistudio.Account
 	pool               *aistudio.AccountPool
 	client             *aistudio.Client
+	pooled             *aistudio.PooledService
 	httpTransport      *aistudio.MakerSuiteHTTPTransport
 	protectedTransport *aistudio.WorkerProtectedTransport
 	provider           *singleWorkerProvider
@@ -730,7 +733,7 @@ func (r *onlineAccountRuntime) Generate(
 		}
 	}
 	res, telemetry, err := ExecuteWithBoundedRetryContext(leaseCtx, DefaultRetryPolicy(), onBeforeRetry, emit, func(attemptCtx context.Context, wrappedEmit func(StreamChunk) error) (GenerateResult, error) {
-		return generateMag(attemptCtx, r.client, lease.Account().ID, model, messages, opts, true, r.thoughtSigs, wrappedEmit)
+		return generateMagWithMedia(attemptCtx, r.client, r.pooled, lease.Account().ID, model, messages, opts, true, r.thoughtSigs, wrappedEmit)
 	})
 	// If a verified transient 403/RPC-7 did not recover within its bounded retry
 	// budget, expose it as model_permission_denied while accurately reflecting
@@ -841,6 +844,12 @@ func (r *onlineAccountRuntime) ClearSessionCache() {
 	}
 	if r.client != nil {
 		aistudio.CompanionClearModelTurns(r.client)
+		if r.account != nil {
+			r.client.InvalidateDriveCache(r.account.ID)
+		}
+	}
+	if r.pool != nil && r.account != nil {
+		aistudio.CompanionClearInlineMediaCache(r.pool, r.account.ID)
 	}
 	if r.protectedTransport != nil && r.account != nil {
 		aistudio.CompanionForgetAccountPageRuns(r.protectedTransport, r.account.ID)

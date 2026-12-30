@@ -2,8 +2,14 @@ package localapi
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/gif"
+	"image/png"
 	"io"
 	"net/http"
 	"strings"
@@ -440,7 +446,8 @@ func TestStructuredOutputAndRequestValidation(t *testing.T) {
 	}{
 		{"unsupported tool type", `{"model":"gemini-3.8-flash","tools":[{"type":"code_interpreter"}],"messages":[{"role":"user","content":"hi"}]}`, "unsupported_tool_type"},
 		{"undeclared tool_choice", `{"model":"gemini-3.8-flash","tools":[{"type":"function","function":{"name":"a"}}],"tool_choice":{"type":"function","function":{"name":"b"}},"messages":[{"role":"user","content":"hi"}]}`, "invalid_input"},
-		{"unsupported multimodal block", `{"model":"gemini-3.8-flash","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"https://example.invalid/a.png"}}]}]}`, "unsupported_content_type"},
+		{"unsupported multimodal block", `{"model":"gemini-3.8-flash","messages":[{"role":"user","content":[{"type":"input_audio","input_audio":{"data":"AAAA","format":"wav"}}]}]}`, "unsupported_content_type"},
+		{"remote image url rejected", `{"model":"gemini-3.8-flash","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"https://example.invalid/a.png"}}]}]}`, "unsupported_image_url"},
 		{"missing json_schema.schema", `{"model":"gemini-3.8-flash","response_format":{"type":"json_schema","json_schema":{"name":"x"}},"messages":[{"role":"user","content":"hi"}]}`, "invalid_input"},
 		{"unknown response_format type", `{"model":"gemini-3.8-flash","response_format":{"type":"xml"},"messages":[{"role":"user","content":"hi"}]}`, "invalid_input"},
 		{"tool message missing id and name", `{"model":"gemini-3.8-flash","messages":[{"role":"tool","content":"ok"}]}`, "invalid_input"},
@@ -560,5 +567,319 @@ func TestTimeoutAndCancelReleaseSlot(t *testing.T) {
 	case <-canceledCh:
 	case <-time.After(2 * time.Second):
 		t.Fatal("upstream context was not canceled after client disconnect during tool streaming")
+	}
+}
+
+func makeTestPNG(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, 2, 2))
+	img.Set(0, 0, color.NRGBA{R: 255, G: 0, B: 0, A: 255})
+	img.Set(1, 1, color.NRGBA{R: 0, G: 128, B: 255, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func makeTestGIF(t *testing.T) []byte {
+	t.Helper()
+	pal := color.Palette{color.RGBA{R: 10, G: 20, B: 30, A: 255}, color.RGBA{R: 250, G: 240, B: 230, A: 255}}
+	frame := image.NewPaletted(image.Rect(0, 0, 2, 2), pal)
+	frame.SetColorIndex(0, 0, 1)
+	var buf bytes.Buffer
+	if err := gif.Encode(&buf, frame, nil); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestImageInputParsingNormalizationAndValidation(t *testing.T) {
+	pngBytes := makeTestPNG(t)
+	gifBytes := makeTestGIF(t)
+	jpegBytes := []byte{0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0x00, 0x01, 0xff, 0xd9}
+	webpBytes := []byte{'R', 'I', 'F', 'F', 0x14, 0x00, 0x00, 0x00, 'W', 'E', 'B', 'P', 'V', 'P', '8', ' ', 0x00, 0x00, 0x00, 0x00}
+
+	pngDataURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBytes)
+	// JPEG bytes intentionally mislabeled as image/png, plus unpadded base64 with whitespace.
+	mislabeledJPEG := "data:IMAGE/PNG;name=photo.png;base64," + base64.RawStdEncoding.EncodeToString(jpegBytes)[:6] + "\n " + base64.RawStdEncoding.EncodeToString(jpegBytes)[6:]
+	webpDataURL := "data:image/webp;base64," + base64.StdEncoding.EncodeToString(webpBytes)
+	gifDataURL := "data:image/gif;base64," + base64.StdEncoding.EncodeToString(gifBytes)
+
+	rt := &protocolStubRuntime{
+		models: []core.ModelInfo{{ID: "gemini-3.8-flash", OwnedBy: "google", SupportsTools: true}},
+		handler: func(_ context.Context, _ string, _ []core.Message, _ core.GenerateOptions, emit func(core.StreamChunk) error) (core.GenerateResult, error) {
+			_ = emit(core.StreamChunk{Text: "看到图片了"})
+			return core.GenerateResult{FinishReason: "stop"}, nil
+		},
+	}
+	s, key := startWithProtocolStub(t, rt)
+
+	// 1. Ordered interleaved text + image_url (object + string) + input_image + GIF->PNG + image-only assistant & user turns
+	reqObj := map[string]any{
+		"model":  "gemini-3.8-flash",
+		"stream": false,
+		"messages": []any{
+			map[string]any{"role": "system", "content": "你是识图助手"},
+			map[string]any{
+				"role": "user",
+				"content": []any{
+					map[string]any{"type": "text", "text": "图一："},
+					map[string]any{"type": "image_url", "image_url": map[string]any{"url": pngDataURL, "detail": "high"}},
+					map[string]any{"type": "text", "text": "图二："},
+					map[string]any{"type": "image_url", "image_url": mislabeledJPEG},
+				},
+			},
+			map[string]any{
+				"role": "assistant",
+				"content": []any{
+					map[string]any{"type": "input_image", "image_url": webpDataURL, "detail": "original"},
+				},
+			},
+			map[string]any{
+				"role": "user",
+				"content": []any{
+					map[string]any{"type": "image_url", "image_url": map[string]any{"url": gifDataURL, "detail": "low"}},
+				},
+			},
+		},
+	}
+	reqBytes, _ := json.Marshal(reqObj)
+	res := send(t, http.MethodPost, s.BaseURL()+"/chat/completions", key, "", "", string(reqBytes))
+	body, _ := io.ReadAll(res.Body)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for multimodal image request, got %d: %s", res.StatusCode, body)
+	}
+
+	rt.mu.Lock()
+	msgs := append([]core.Message(nil), rt.lastMessages...)
+	rt.mu.Unlock()
+	if len(msgs) != 4 {
+		t.Fatalf("expected 4 parsed messages, got %d", len(msgs))
+	}
+	// Message 1 (user): [text("图一："), png(HIGH), text("图二："), jpeg(sniffed)]
+	if msgs[1].Content != "图一：图二：" || len(msgs[1].Parts) != 4 {
+		t.Fatalf("unexpected user message 1: content=%q parts=%d", msgs[1].Content, len(msgs[1].Parts))
+	}
+	if msgs[1].Parts[0].Text != "图一：" || msgs[1].Parts[2].Text != "图二：" {
+		t.Fatalf("text part ordering broken: %#v", msgs[1].Parts)
+	}
+	if msgs[1].Parts[1].Image == nil || msgs[1].Parts[1].Image.MIMEType != "image/png" ||
+		msgs[1].Parts[1].Image.MediaResolution != "MEDIA_RESOLUTION_HIGH" || !bytes.Equal(msgs[1].Parts[1].Image.Data, pngBytes) {
+		t.Fatalf("png part mismatch: %#v", msgs[1].Parts[1].Image)
+	}
+	if msgs[1].Parts[3].Image == nil || msgs[1].Parts[3].Image.MIMEType != "image/jpeg" ||
+		!bytes.Equal(msgs[1].Parts[3].Image.Data, jpegBytes) {
+		t.Fatalf("mislabeled jpeg was not sniffed to image/jpeg: %#v", msgs[1].Parts[3].Image)
+	}
+	// Message 2 (assistant image-only): webp with ULTRA_HIGH
+	if len(msgs[2].Parts) != 1 || msgs[2].Parts[0].Image == nil || msgs[2].Parts[0].Image.MIMEType != "image/webp" ||
+		msgs[2].Parts[0].Image.MediaResolution != "MEDIA_RESOLUTION_ULTRA_HIGH" {
+		t.Fatalf("assistant image-only turn mismatch: %#v", msgs[2].Parts)
+	}
+	// Message 3 (user image-only GIF): normalized to valid PNG with LOW
+	if len(msgs[3].Parts) != 1 || msgs[3].Parts[0].Image == nil || msgs[3].Parts[0].Image.MIMEType != "image/png" ||
+		msgs[3].Parts[0].Image.MediaResolution != "MEDIA_RESOLUTION_LOW" {
+		t.Fatalf("gif normalization mismatch: %#v", msgs[3].Parts)
+	}
+	if _, err := png.Decode(bytes.NewReader(msgs[3].Parts[0].Image.Data)); err != nil {
+		t.Fatalf("normalized GIF is not valid PNG: %v", err)
+	}
+
+	// History classifies vision requests clearly
+	if hist := s.RequestHistory(1); len(hist) != 1 || hist[0].RequestType != "chat_vision_sync" {
+		t.Fatalf("expected chat_vision_sync history entry, got %#v", hist)
+	}
+
+	// 2. Negative validation cases (must return 400 with clear code, never silently drop!)
+	svgDataURL := "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`))
+	fakePNGDataURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte("<html>not an image</html>"))
+	badCases := []struct {
+		name string
+		body string
+		code string
+	}{
+		{"remote https image_url", `{"model":"gemini-3.8-flash","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"https://example.invalid/cat.png"}}]}]}`, "unsupported_image_url"},
+		{"remote http image_url", `{"model":"gemini-3.8-flash","messages":[{"role":"user","content":[{"type":"image_url","image_url":"http://127.0.0.1:8000/secret.png"}]}]}`, "unsupported_image_url"},
+		{"non-base64 data url", `{"model":"gemini-3.8-flash","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png,rawdata"}}]}]}`, "invalid_input"},
+		{"svg rejected", `{"model":"gemini-3.8-flash","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"` + svgDataURL + `"}}]}]}`, "unsupported_content_type"},
+		{"non-image payload disguised as png", `{"model":"gemini-3.8-flash","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"` + fakePNGDataURL + `"}}]}]}`, "invalid_input"},
+		{"invalid detail value", `{"model":"gemini-3.8-flash","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"` + pngDataURL + `","detail":"ultra"}}]}]}`, "invalid_input"},
+		{"image in system role", `{"model":"gemini-3.8-flash","messages":[{"role":"system","content":[{"type":"image_url","image_url":{"url":"` + pngDataURL + `"}}]},{"role":"user","content":"hi"}]}`, "unsupported_content_type"},
+		{"image in developer role", `{"model":"gemini-3.8-flash","messages":[{"role":"developer","content":[{"type":"image_url","image_url":{"url":"` + pngDataURL + `"}}]},{"role":"user","content":"hi"}]}`, "unsupported_content_type"},
+		{"image in tool role", `{"model":"gemini-3.8-flash","messages":[{"role":"user","content":"hi"},{"role":"tool","tool_call_id":"call_1","content":[{"type":"image_url","image_url":{"url":"` + pngDataURL + `"}}]}]}`, "unsupported_content_type"},
+		{"input_image missing image_url names block type", `{"model":"gemini-3.8-flash","messages":[{"role":"user","content":[{"type":"input_image","file_id":"file_123"}]}]}`, "input_image requires image_url"},
+	}
+	for _, tc := range badCases {
+		badRes := send(t, http.MethodPost, s.BaseURL()+"/chat/completions", key, "", "", tc.body)
+		raw, _ := io.ReadAll(badRes.Body)
+		if badRes.StatusCode != http.StatusBadRequest || !strings.Contains(string(raw), tc.code) {
+			t.Fatalf("case %q expected 400/%s, got %d: %s", tc.name, tc.code, badRes.StatusCode, raw)
+		}
+	}
+
+	// 3. Exceeding maxImagesPerRequest (33 images) rejects BEFORE decoding the 33rd image
+	tooMany := make([]any, 0, maxImagesPerRequest+1)
+	for i := 0; i < maxImagesPerRequest; i++ {
+		tooMany = append(tooMany, map[string]any{"type": "image_url", "image_url": map[string]any{"url": pngDataURL}})
+	}
+	// 33rd entry is an invalid remote URL; count check must fire BEFORE parseOpenAIImageBlock
+	tooMany = append(tooMany, map[string]any{"type": "image_url", "image_url": map[string]any{"url": "https://example.invalid/too-many.png"}})
+	tooManyBytes, _ := json.Marshal(map[string]any{
+		"model":    "gemini-3.8-flash",
+		"messages": []any{map[string]any{"role": "user", "content": tooMany}},
+	})
+	resMany := send(t, http.MethodPost, s.BaseURL()+"/chat/completions", key, "", "", string(tooManyBytes))
+	rawMany, _ := io.ReadAll(resMany.Body)
+	if resMany.StatusCode != http.StatusBadRequest || !strings.Contains(string(rawMany), "maximum of 32 images") {
+		t.Fatalf("expected 400 max images before decoding 33rd image, got %d: %s", resMany.StatusCode, rawMany)
+	}
+
+	// 3b. Additional raster formats (BMP, TIFF, HEIC, HEIF with 64-bit largesize), empty/octet-stream MIME, URL-safe base64, detail medium/auto, and assistant BMP/TIFF rejection
+	bmpBytes := []byte{'B', 'M', 0x36, 0x00, 0x00, 0x00, 0x00, 0x00}
+	tiffBytes := []byte{'I', 'I', 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00}
+	heicBytes := []byte{0x00, 0x00, 0x00, 0x18, 'f', 't', 'y', 'p', 'h', 'e', 'i', 'c', 0x00, 0x00, 0x00, 0x00, 'm', 'i', 'f', '1', 'h', 'e', 'i', 'c'}
+	// ISO BMFF boxSize == 1 (64-bit largesize at bytes 8..15, major brand at 16..19, compatible brand at 24..27)
+	heifLargeBytes := []byte{
+		0x00, 0x00, 0x00, 0x01, 'f', 't', 'y', 'p',
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20,
+		'i', 's', 'o', 'm', 0x00, 0x00, 0x00, 0x00,
+		'm', 'i', 'f', '1', 'm', 's', 'f', '1',
+	}
+	// Construct PNG with URL-safe base64 characters ('-'/'_') check via RawURLEncoding
+	pngWithURLSafe := append(append([]byte(nil), pngBytes...), 0xfb, 0xff, 0xfe)
+	formatsReq, _ := json.Marshal(map[string]any{
+		"model":  "gemini-3.8-flash",
+		"stream": true,
+		"tools":  []any{map[string]any{"type": "function", "function": map[string]any{"name": "noop", "parameters": map[string]any{"type": "object"}}}},
+		"messages": []any{map[string]any{
+			"role": "user",
+			"content": []any{
+				map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:;base64," + base64.StdEncoding.EncodeToString(bmpBytes), "detail": "medium"}},
+				map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:application/octet-stream;base64," + base64.StdEncoding.EncodeToString(tiffBytes), "detail": "auto"}},
+				map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:image/heic;base64," + base64.StdEncoding.EncodeToString(heicBytes)}},
+				map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:image/heif;base64," + base64.StdEncoding.EncodeToString(heifLargeBytes)}},
+				map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64," + base64.RawURLEncoding.EncodeToString(pngWithURLSafe)}},
+			},
+		}},
+	})
+	resFmt := send(t, http.MethodPost, s.BaseURL()+"/chat/completions", key, "", "", string(formatsReq))
+	rawFmt, _ := io.ReadAll(resFmt.Body)
+	if resFmt.StatusCode != http.StatusOK || !strings.Contains(string(rawFmt), "[DONE]") {
+		t.Fatalf("expected 200 SSE for extended raster formats, got %d: %s", resFmt.StatusCode, rawFmt)
+	}
+	rt.mu.Lock()
+	fmtParts := append([]core.ContentPart(nil), rt.lastMessages[0].Parts...)
+	rt.mu.Unlock()
+	wantMIMEs := []string{"image/bmp", "image/tiff", "image/heic", "image/heif", "image/png"}
+	if len(fmtParts) != len(wantMIMEs) {
+		t.Fatalf("expected %d image parts, got %d", len(wantMIMEs), len(fmtParts))
+	}
+	for i, want := range wantMIMEs {
+		if fmtParts[i].Image == nil || fmtParts[i].Image.MIMEType != want {
+			t.Fatalf("part %d expected MIME %q, got %#v", i, want, fmtParts[i].Image)
+		}
+	}
+	if fmtParts[0].Image.MediaResolution != "MEDIA_RESOLUTION_MEDIUM" || fmtParts[1].Image.MediaResolution != "" {
+		t.Fatalf("unexpected detail mapping: medium=%q auto=%q", fmtParts[0].Image.MediaResolution, fmtParts[1].Image.MediaResolution)
+	}
+	if hist := s.RequestHistory(1); len(hist) != 1 || hist[0].RequestType != "chat_tools_vision_stream" {
+		t.Fatalf("expected chat_tools_vision_stream history entry, got %#v", hist)
+	}
+
+	// Assistant BMP/TIFF must be rejected explicitly (never silently dropped by upstream!)
+	for _, assistantBad := range []struct {
+		name string
+		raw  []byte
+		mime string
+	}{
+		{"assistant bmp", bmpBytes, "image/bmp"},
+		{"assistant tiff", tiffBytes, "image/tiff"},
+	} {
+		asstReq, _ := json.Marshal(map[string]any{
+			"model": "gemini-3.8-flash",
+			"messages": []any{
+				map[string]any{"role": "user", "content": "hi"},
+				map[string]any{"role": "assistant", "content": []any{
+					map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:" + assistantBad.mime + ";base64," + base64.StdEncoding.EncodeToString(assistantBad.raw)}},
+				}},
+			},
+		})
+		resAsst := send(t, http.MethodPost, s.BaseURL()+"/chat/completions", key, "", "", string(asstReq))
+		rawAsst, _ := io.ReadAll(resAsst.Body)
+		if resAsst.StatusCode != http.StatusBadRequest || !strings.Contains(string(rawAsst), "unsupported_content_type") {
+			t.Fatalf("%s expected 400 unsupported_content_type, got %d: %s", assistantBad.name, resAsst.StatusCode, rawAsst)
+		}
+	}
+
+	// GIF decompression bomb (header claims 9000x9000 -> exceeds 8192/16MP cap before decode allocation)
+	gifBomb := []byte{
+		'G', 'I', 'F', '8', '9', 'a',
+		0x28, 0x23, // width = 9000 (little-endian)
+		0x28, 0x23, // height = 9000
+		0x00, 0x00, 0x00, 0x3b,
+	}
+	bombReq, _ := json.Marshal(map[string]any{
+		"model": "gemini-3.8-flash",
+		"messages": []any{map[string]any{
+			"role":    "user",
+			"content": []any{map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:image/gif;base64," + base64.StdEncoding.EncodeToString(gifBomb)}}},
+		}},
+	})
+	resBomb := send(t, http.MethodPost, s.BaseURL()+"/chat/completions", key, "", "", string(bombReq))
+	rawBomb, _ := io.ReadAll(resBomb.Body)
+	if resBomb.StatusCode != http.StatusBadRequest || !strings.Contains(string(rawBomb), "exceed safe limits") {
+		t.Fatalf("expected 400 GIF bomb rejection, got %d: %s", resBomb.StatusCode, rawBomb)
+	}
+
+	// Total decoded image limit (20 MiB): two 11 MiB BMP payloads (~29.3 MiB JSON < 32 MiB) trigger total decoded cap
+	elevenMiBBMP := make([]byte, 11<<20)
+	elevenMiBBMP[0], elevenMiBBMP[1] = 'B', 'M'
+	elevenDataURL := "data:image/bmp;base64," + base64.StdEncoding.EncodeToString(elevenMiBBMP)
+	overTotalReq, _ := json.Marshal(map[string]any{
+		"model": "gemini-3.8-flash",
+		"messages": []any{map[string]any{
+			"role": "user",
+			"content": []any{
+				map[string]any{"type": "image_url", "image_url": map[string]any{"url": elevenDataURL}},
+				map[string]any{"type": "image_url", "image_url": map[string]any{"url": elevenDataURL}},
+			},
+		}},
+	})
+	sendLarge := func(payload string) *http.Response {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		t.Cleanup(cancel)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.BaseURL()+"/chat/completions", strings.NewReader(payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+key)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = res.Body.Close() })
+		return res
+	}
+
+	resOverTotal := sendLarge(string(overTotalReq))
+	rawOverTotal, _ := io.ReadAll(resOverTotal.Body)
+	if resOverTotal.StatusCode != http.StatusBadRequest || !strings.Contains(string(rawOverTotal), "Total decoded image size exceeds") {
+		t.Fatalf("expected 400 total decoded image cap, got %d: %s", resOverTotal.StatusCode, rawOverTotal)
+	}
+
+	// 4. Body size boundary: >8 MiB (9 MiB) now accepted, >32 MiB rejected with 413 body_too_large
+	nineMiBText := strings.Repeat("a", 9<<20)
+	res9 := sendLarge(`{"model":"gemini-3.8-flash","stream":false,"messages":[{"role":"user","content":"` + nineMiBText + `"}]}`)
+	raw9, _ := io.ReadAll(res9.Body)
+	if res9.StatusCode != http.StatusOK {
+		t.Fatalf("expected 9 MiB request to pass under 32 MiB limit, got %d: %s", res9.StatusCode, raw9)
+	}
+	over32 := strings.Repeat("b", (32<<20)+1024)
+	res33 := sendLarge(`{"model":"gemini-3.8-flash","stream":false,"messages":[{"role":"user","content":"` + over32 + `"}]}`)
+	raw33, _ := io.ReadAll(res33.Body)
+	if res33.StatusCode != http.StatusRequestEntityTooLarge || !strings.Contains(string(raw33), "body_too_large") {
+		t.Fatalf("expected 413 body_too_large for >32 MiB request, got %d: %s", res33.StatusCode, raw33)
 	}
 }

@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	maxBody            = 8 << 20
+	maxBody            = 32 << 20
 	offlineTimeout     = 30 * time.Second
 	onlineIdleTimeout  = 180 * time.Second
 	onlineTotalTimeout = 15 * time.Minute
@@ -61,6 +61,7 @@ type Service struct {
 	cancel          context.CancelFunc
 	stop            func()
 	key             [sha256.Size]byte
+	parseSem        chan struct{}
 	scheduler       *requestScheduler
 	history         *requestHistoryStore
 	models          *modelRegistry
@@ -163,6 +164,7 @@ func startWithOptions(address, token string, factory func() (core.Generator, err
 		lifetime:       ctx,
 		cancel:         cancel,
 		key:            sha256.Sum256([]byte(token)),
+		parseSem:       make(chan struct{}, 2),
 		lifecycleState: StateRunning,
 		diag:           diag,
 		runtimeCfg:     opts.Runtime,
@@ -714,12 +716,18 @@ func newLocalRequestID() string {
 	return "req-" + hex.EncodeToString(raw[:])
 }
 
-func classifyRequestType(stream bool, opts core.GenerateOptions) string {
+func classifyRequestType(stream bool, messages []core.Message, opts core.GenerateOptions) string {
 	prefix := "chat"
 	if len(opts.Tools) > 0 {
 		prefix = "chat_tools"
 	} else if opts.ResponseFormat != nil && opts.ResponseFormat.Type != "" && opts.ResponseFormat.Type != "text" {
 		prefix = "chat_structured"
+	}
+	for _, m := range messages {
+		if m.HasImages() {
+			prefix += "_vision"
+			break
+		}
 	}
 	if stream {
 		return prefix + "_stream"
@@ -808,6 +816,23 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
+	parseAcquired := false
+	releaseParse := func() {
+		if parseAcquired {
+			parseAcquired = false
+			<-s.parseSem
+		}
+	}
+	defer releaseParse()
+	if s.parseSem != nil {
+		select {
+		case s.parseSem <- struct{}{}:
+			parseAcquired = true
+		case <-r.Context().Done():
+			return
+		}
+	}
+
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	defer r.Body.Close()
 	decoder := json.NewDecoder(r.Body)
@@ -826,7 +851,7 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &limit) {
 			code = "body_too_large"
 			statusLabel = "failed"
-			writeError(w, http.StatusRequestEntityTooLarge, code, "The request exceeds 8 MiB.")
+			writeError(w, http.StatusRequestEntityTooLarge, code, "The request exceeds 32 MiB.")
 			return
 		}
 		if r.Context().Err() != nil {
@@ -844,7 +869,10 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, verr.code, verr.message)
 		return
 	}
-	reqType = classifyRequestType(input.Stream, opts)
+	// Drop raw JSON messages/base64 buffers immediately before entering queue or generation.
+	input = chatRequest{Model: input.Model, Stream: input.Stream}
+	releaseParse()
+	reqType = classifyRequestType(input.Stream, messages, opts)
 
 	// Snapshot intended account ownership before entering the wait queue so an
 	// account switch while queued cannot cross-bind this request to another account.
@@ -1002,6 +1030,7 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 		writeFailed = writeErr != nil
 		return writeErr
 	})
+	messages = nil
 
 	usage = res.Usage
 	finishReason = res.FinishReason
