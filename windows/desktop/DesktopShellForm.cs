@@ -83,6 +83,18 @@ namespace AisCompanion {
         private bool webReady;
         private bool isLightTheme;
         private string themePreference = "system";
+        private Rectangle lastNormalBounds;
+        private bool lastWasMaximized;
+        private bool pendingInitialMaximize;
+        private bool boundsTrackingReady;
+
+        private sealed class SavedWindowPlacement {
+            public int? window_x { get; set; }
+            public int? window_y { get; set; }
+            public int window_width { get; set; }
+            public int window_height { get; set; }
+            public bool window_maximized { get; set; }
+        }
 
         internal DesktopShellForm(
             bool resumeService,
@@ -105,11 +117,11 @@ namespace AisCompanion {
             isLightTheme = ResolveIsLightTheme(themePreference);
 
             Text = "AIS 本地伴侣";
-            StartPosition = FormStartPosition.CenterScreen;
+            StartPosition = FormStartPosition.Manual;
             AutoScaleMode = AutoScaleMode.None;
             BackColor = isLightTheme ? LightMonolithBg : DarkMonolithBg;
             ForeColor = isLightTheme ? LightInkFg : DarkInkFg;
-            ApplyDpiScaledInitialBounds();
+            ApplyDpiScaledOrRememberedBounds();
 
             LoadEmbeddedAssets();
             if (baseAppIcon != null) Icon = baseAppIcon;
@@ -138,6 +150,9 @@ namespace AisCompanion {
                     HideToTray();
                 }
             };
+            ResizeEnd += OnFormResizeEnd;
+            SizeChanged += OnFormSizeChanged;
+            LocationChanged += OnFormLocationChanged;
             FormClosing += OnFormClosingHandler;
             FormClosed += delegate { CleanupResources(); };
             Shown += OnShownHandler;
@@ -170,7 +185,40 @@ namespace AisCompanion {
             return Math.Max(96, DeviceDpi);
         }
 
-        private void ApplyDpiScaledInitialBounds() {
+        private string WindowPlacementFilePath() {
+            return Path.Combine(dataDirectory, "window-placement.json");
+        }
+
+        private SavedWindowPlacement LoadWindowPlacementPreference() {
+            try {
+                string path = WindowPlacementFilePath();
+                if (File.Exists(path)) {
+                    string raw = File.ReadAllText(path, Encoding.UTF8);
+                    if (!string.IsNullOrWhiteSpace(raw)) {
+                        return JsonSerializer.Deserialize<SavedWindowPlacement>(raw);
+                    }
+                }
+            } catch (Exception) {}
+            return null;
+        }
+
+        private void PersistWindowPlacementPreference() {
+            if (lastNormalBounds.Width < 320 || lastNormalBounds.Height < 320) return;
+            try {
+                Directory.CreateDirectory(dataDirectory);
+                var dto = new SavedWindowPlacement {
+                    window_x = lastNormalBounds.X,
+                    window_y = lastNormalBounds.Y,
+                    window_width = lastNormalBounds.Width,
+                    window_height = lastNormalBounds.Height,
+                    window_maximized = lastWasMaximized,
+                };
+                string json = JsonSerializer.Serialize(dto, BridgeJson);
+                File.WriteAllText(WindowPlacementFilePath(), json, new UTF8Encoding(false));
+            } catch (Exception) {}
+        }
+
+        private void ApplyDpiScaledOrRememberedBounds() {
             Point cursorPt = Cursor.Position;
             int dpi = ResolveMonitorDpi(cursorPt);
             float scale = Math.Max(1.0f, dpi / 96.0f);
@@ -178,9 +226,126 @@ namespace AisCompanion {
             int minW = Math.Min((int)Math.Round(460 * scale), Math.Max(360, work.Width - 40));
             int minH = Math.Min((int)Math.Round(560 * scale), Math.Max(420, work.Height - 40));
             MinimumSize = new Size(minW, minH);
-            int targetW = Math.Min((int)Math.Round(1080 * scale), (int)Math.Round(work.Width * 0.90));
-            int targetH = Math.Min((int)Math.Round(760 * scale), (int)Math.Round(work.Height * 0.88));
-            ClientSize = new Size(Math.Max(minW, targetW), Math.Max(minH, targetH));
+
+            int defaultW = Math.Max(minW, Math.Min((int)Math.Round(1220 * scale), (int)Math.Round(work.Width * 0.92)));
+            int defaultH = Math.Max(minH, Math.Min((int)Math.Round(820 * scale), (int)Math.Round(work.Height * 0.90)));
+
+            SavedWindowPlacement saved = LoadWindowPlacementPreference();
+            if (saved != null && saved.window_width >= 320 && saved.window_height >= 320) {
+                int initX = saved.window_x.HasValue
+                    ? saved.window_x.Value
+                    : (work.Left + Math.Max(0, (work.Width - saved.window_width) / 2));
+                int initY = saved.window_y.HasValue
+                    ? saved.window_y.Value
+                    : (work.Top + Math.Max(0, (work.Height - saved.window_height) / 2));
+                Rectangle clamped = ClampWindowBoundsToScreens(
+                    initX, initY, saved.window_width, saved.window_height, MinimumSize, work);
+                Bounds = clamped;
+                lastNormalBounds = clamped;
+                lastWasMaximized = saved.window_maximized;
+                if (saved.window_maximized) {
+                    pendingInitialMaximize = true;
+                }
+            } else {
+                int defX = work.Left + Math.Max(0, (work.Width - defaultW) / 2);
+                int defY = work.Top + Math.Max(0, (work.Height - defaultH) / 2);
+                var defRect = new Rectangle(defX, defY, defaultW, defaultH);
+                Bounds = defRect;
+                lastNormalBounds = defRect;
+                lastWasMaximized = false;
+            }
+        }
+
+        private static Rectangle ClampWindowBoundsToScreens(
+            int x,
+            int y,
+            int width,
+            int height,
+            Size minSize,
+            Rectangle fallbackWorkArea
+        ) {
+            int w = Math.Max(minSize.Width, width);
+            int h = Math.Max(minSize.Height, height);
+            var candidate = new Rectangle(x, y, w, h);
+
+            bool visibleOnAnyScreen = false;
+            Rectangle targetWorkArea = fallbackWorkArea;
+            Screen[] screens = Screen.AllScreens;
+            for (int i = 0; i < screens.Length; i++) {
+                Rectangle wa = screens[i].WorkingArea;
+                var headerProbe = new Rectangle(x, y, Math.Min(w, 240), Math.Min(h, 80));
+                if (wa.IntersectsWith(headerProbe) || wa.IntersectsWith(candidate)) {
+                    visibleOnAnyScreen = true;
+                    targetWorkArea = Screen.FromRectangle(candidate).WorkingArea;
+                    break;
+                }
+            }
+
+            w = Math.Max(minSize.Width, Math.Min(w, targetWorkArea.Width));
+            h = Math.Max(minSize.Height, Math.Min(h, targetWorkArea.Height));
+
+            if (!visibleOnAnyScreen) {
+                int cx = targetWorkArea.Left + Math.Max(0, (targetWorkArea.Width - w) / 2);
+                int cy = targetWorkArea.Top + Math.Max(0, (targetWorkArea.Height - h) / 2);
+                return new Rectangle(cx, cy, w, h);
+            }
+
+            int clampedX = Math.Max(targetWorkArea.Left - Math.Max(0, w - 160), Math.Min(x, targetWorkArea.Right - Math.Min(w, 160)));
+            int clampedY = Math.Max(targetWorkArea.Top, Math.Min(y, targetWorkArea.Bottom - Math.Min(h, 80)));
+            return new Rectangle(clampedX, clampedY, w, h);
+        }
+
+        private bool CaptureCurrentWindowPlacement() {
+            if (!boundsTrackingReady || IsDisposed || !Visible) return false;
+            FormWindowState ws = WindowState;
+            if (ws == FormWindowState.Minimized) return false;
+
+            bool changed = false;
+            if (ws == FormWindowState.Normal) {
+                Rectangle cur = Bounds;
+                if (cur.Width >= MinimumSize.Width && cur.Height >= MinimumSize.Height && cur.X > -16000 && cur.Y > -16000) {
+                    if (cur != lastNormalBounds) {
+                        lastNormalBounds = cur;
+                        changed = true;
+                    }
+                }
+                if (lastWasMaximized) {
+                    lastWasMaximized = false;
+                    changed = true;
+                }
+            } else if (ws == FormWindowState.Maximized) {
+                Rectangle rb = RestoreBounds;
+                if (rb.Width >= MinimumSize.Width && rb.Height >= MinimumSize.Height && rb.X > -16000 && rb.Y > -16000) {
+                    if (rb != lastNormalBounds) {
+                        lastNormalBounds = rb;
+                        changed = true;
+                    }
+                }
+                if (!lastWasMaximized) {
+                    lastWasMaximized = true;
+                    changed = true;
+                }
+            }
+            return changed;
+        }
+
+        private void OnFormResizeEnd(object sender, EventArgs e) {
+            if (CaptureCurrentWindowPlacement()) {
+                PersistWindowPlacementPreference();
+            }
+        }
+
+        private void OnFormSizeChanged(object sender, EventArgs e) {
+            if (!boundsTrackingReady || IsDisposed || !Visible) return;
+            bool prevMaximized = lastWasMaximized;
+            if (CaptureCurrentWindowPlacement() && lastWasMaximized != prevMaximized) {
+                PersistWindowPlacementPreference();
+            }
+        }
+
+        private void OnFormLocationChanged(object sender, EventArgs e) {
+            if (!boundsTrackingReady || IsDisposed || !Visible) return;
+            CaptureCurrentWindowPlacement();
         }
 
         private static bool DetectWindowsLightTheme() {
@@ -284,10 +449,18 @@ namespace AisCompanion {
             }
             controller.AttachUiContext(SynchronizationContext.Current);
             var settings = controller.GetAppSettings();
+            bool hideImmediately = autostartLaunch && settings.MinimizeToTray;
+            if (pendingInitialMaximize && !hideImmediately) {
+                pendingInitialMaximize = false;
+                if (WindowState != FormWindowState.Maximized) {
+                    WindowState = FormWindowState.Maximized;
+                }
+            }
+            boundsTrackingReady = true;
             if (resumeServiceOnStart || (autostartLaunch && settings.AutoStartService)) {
                 Task.Run(delegate { controller.StartService(); });
             }
-            if (autostartLaunch && settings.MinimizeToTray) {
+            if (hideImmediately) {
                 HideToTray();
             }
             await InitializeWebViewAsync();
@@ -1131,6 +1304,8 @@ namespace AisCompanion {
         }
 
         private void HideToTray() {
+            CaptureCurrentWindowPlacement();
+            PersistWindowPlacementPreference();
             Hide();
             ShowInTaskbar = false;
             UpdateTrayState();
@@ -1139,17 +1314,24 @@ namespace AisCompanion {
         private void RestoreFromTray() {
             ShowInTaskbar = true;
             Show();
-            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            FormWindowState desiredState = lastWasMaximized ? FormWindowState.Maximized : FormWindowState.Normal;
+            if (WindowState == FormWindowState.Minimized || WindowState != desiredState) {
+                WindowState = desiredState;
+            }
             Activate();
             BringToFront();
         }
 
         private void ExplicitExit() {
+            CaptureCurrentWindowPlacement();
+            PersistWindowPlacementPreference();
             explicitExit = true;
             Close();
         }
 
         private void OnFormClosingHandler(object sender, FormClosingEventArgs e) {
+            CaptureCurrentWindowPlacement();
+            PersistWindowPlacementPreference();
             var settings = controller.GetAppSettings();
             if (!explicitExit && settings != null && settings.CloseToTray && e.CloseReason == CloseReason.UserClosing) {
                 e.Cancel = true;
