@@ -1,6 +1,6 @@
 # AIS 本地伴侣 v1.2.1（Windows 桌面端扩展保活与多账号增强版）
 
-`v1.2.1` 基于上游 `v1.2.0` 正式版基线扩展，严格聚焦于 **Windows (x64) 独立桌面端**，新增**纯本机浏览器扩展免开网页无感保活（Firefox / Chrome / Edge）**、**同浏览器 Google 多账号槽位（`u/0..u/N`）自动探测拆分与按邮箱匹配防错位**、**单账号独立 `Enabled` 参与开关**，以及**在线请求首字节前 401/429 单飞自愈接力机制**。
+`v1.2.1` 基于上游 `v1.2.0` 正式版基线扩展，严格聚焦于 **Windows (x64) 独立桌面端**，新增**纯本机浏览器扩展无感保活（Firefox / Chrome / Edge）**、**同浏览器 Google 多账号槽位（`u/0..u/N`）自动探测拆分与按邮箱匹配防错位**、**单账号独立 `Enabled` 参与开关**，以及**在线请求首字节前 401/429 单飞自愈接力机制**。
 
 本版本严格遵循 `docs/ui-contract.md` 既有宿主契约、纯内存 `StorageState` 零明文落盘不变量、`requestScheduler` 单执行槽位 FIFO 语义及 `scripts/build.py audit-release` 发行审计门禁，对 **SillyTavern 服务端插件（`server-plugin/`）、SillyTavern 双模前端扩展（`extension/`）与 Android ARM64 客户端（`android/`、`cmd/android/`）保持零侵入**。
 
@@ -19,11 +19,11 @@
 
 3. **单账号独立 `Enabled` 调度开关与首字节前 401/429 单飞自愈**
    - **单账号 / 批量启停隔离**：维持单活跃 SpiderMonkey 运行时的低内存占用；每个账号拥有独立 `Enabled` 开关（停用当前活跃账号时自动顺延激活下一已启用账号，全部停用时调用 `account.clear_active` 安全卸载运行时；处于停用态的同锚点账号仍正常接收扩展后台保活续期，避免闲置过期）。
-   - **401 两级免开网页自愈**：在线请求首字节写出前（`firstByteMs < 0 && !sw.started`）捕获 `core.ErrAccountExpired` 时进入 `recoveryMu` 单飞锁——Stage 1 先零流量比对扩展本地最新 Cookie 指纹（2 分钟冷却），未恢复则进入 Stage 2 触发扩展后台同源静默 `fetch` 续期重载重试（5 分钟冷却；若扩展确认浏览器已退出登录则写入 5 分钟熔断并回退标准 `expireAccount`）。
+   - **401 两级无感自愈**：在线请求首字节写出前（`firstByteMs < 0 && !sw.started`）捕获 `core.ErrAccountExpired` 时进入 `recoveryMu` 单飞锁——Stage 1 先零流量比对扩展本地最新 Cookie 指纹（2 分钟冷却），未恢复则进入 Stage 2 触发扩展后台同源静默 `fetch` 续期重载重试（5 分钟冷却；若扩展确认浏览器已退出登录则写入 5 分钟熔断并回退标准 `expireAccount`）。
    - **429 会话粘性自动切换账号**：在线请求首字节前捕获 `core.ErrQuota` 且开启自动切换时，仅在 `Enabled == true` 且非失效/受限的账号集中选取下一候选，记录会话级 `quotaExhausted` 集合防止在同一进程会话内反复切回已限额账号，由 C# 宿主即时解密供给目标 `.dpapi` 凭据并通过 `RebindActiveAccount` 无损迁移执行槽位与排队请求后原地重发。
 
 4. **按需无打扰浏览器启动联动**
-   - 自动发现本机 Firefox（优先 Developer Edition / Nightly / ESR 以支持 `xpinstall.signatures.required=false` 持久化加载 `.xpi`）及 Edge / Chrome 多配置文件；伴侣服务就绪 5 秒后按需检查 `extension.status`，仅在尚无扩展在线时以无 URL 静默参数后台拉起用户勾选的浏览器配置，全程不弹任何 AI Studio 网页标签。
+   - 自动发现本机 Firefox（优先 Developer Edition / Nightly / ESR 以支持 `xpinstall.signatures.required=false` 持久化加载 `.xpi`）及 Edge / Chrome 多配置文件；伴侣服务就绪 5 秒后及导入/续期时按需检查窗口与连接状态，仅在目标浏览器未打开窗口时按归属隔离拉起空白页停留 3.5 秒后自动收起至任务栏（浏览器已开启时绝不重复新开窗口）。
 
 ---
 
@@ -62,7 +62,7 @@ sequenceDiagram
 | `internal/core/keepalive_cookies.go`<br/>`internal/core/keepalive_cookies_test.go` | 扩展上报 Cookie 的遥测项剥离、核心登录态校验、跨格式一致的 16 位非敏感 `SessionAnchor`（`SAPISID` SHA-256 截断摘要）与滚动凭据指纹计算，以及对应单元测试。 |
 | `internal/core/multi_account_probe.go` | 同会话 Google 多账号槽位（`u/0..u/N`）并发安全探活器：复用伴侣统一代理拨号器（直连 / 系统 / HTTP / HTTPS / SOCKS5）解析 `OGS` 邮箱映射并校验 `MakerSuiteService/ListModels` 与 `GetAiStudioBenefitTier`，自动跳过 `HTTP 403` 无权限子号，断网时优雅降级保留 `u/0`。 |
 | `internal/localapi/extension_bridge.go`<br/>`internal/localapi/extension_bridge_test.go` | `/companion/extension/{config,wait,sync,import-all,report}` 环回与 `Origin` 双重守卫、25s 长轮询指令分发、同 `SessionAnchor` 全组同步、首字节前 401 两级自愈、首字节前 429 限定 `Enabled` 候选集的会话粘性切号协调器，以及 `-race` 竞态单元测试。 |
-| `windows/BrowserKeepAliveHost.cs` | Windows 本机 Firefox（Developer / Nightly / ESR / Release）`profiles.ini` 与 Edge / Chrome `Local State` 多配置扫描、扩展安装目录定位与无网页标签静默进程拉起。 |
+| `windows/BrowserKeepAliveHost.cs` | Windows 本机 Firefox（Developer / Nightly / ESR / Release）`profiles.ini` 与 Edge / Chrome `Local State` 多配置共享句柄扫描、扩展安装目录定位、已开窗口防重检测与空白页 3.5s 温和收起唤醒。 |
 
 ### 2. 对既有 `v1.2.0` 文件的增量改动点
 

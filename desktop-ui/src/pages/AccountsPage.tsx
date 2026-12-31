@@ -143,13 +143,13 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
       onNotify(
         res.result?.needs_login
           ? '浏览器内 Google 登录已退出，请在浏览器打开 AI Studio 重新登录一次。'
-          : (res.result?.error || res.error || '免开网页续期未完成，请确认浏览器已打开且已装保活扩展。'),
+          : (res.result?.error || res.error || '无感续期未完成，请确认对应浏览器已安装并启用保活扩展。'),
         'error'
       );
       return;
     }
     onGleam();
-    onNotify('已在浏览器后台免开网页完成登录凭据续期并同步至本机。', 'ok');
+    onNotify('已在浏览器后台完成登录凭据无感续期并同步至本机。', 'ok');
     await onRefreshAll();
   };
 
@@ -177,7 +177,7 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
     const alreadyOpen = res.result?.alreadyOpen ?? [];
     if (launched.length > 0) {
       onGleam();
-      onNotify(`已静默拉起浏览器配置（不弹多余网页）：${launched.join('、')}`, 'ok');
+      onNotify(`已拉起浏览器配置（空白页停留约 3.5 秒后自动收起至任务栏）：${launched.join('、')}`, 'ok');
     } else if (alreadyOpen.length > 0) {
       onNotify('所选浏览器已在运行中，无需重复打开新窗口。', 'brand');
     } else {
@@ -447,7 +447,7 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
               <div className="mb-col" style={{ gap: 4 }}>
                 <div className="mb-row" style={{ gap: 8, flexWrap: 'wrap' }}>
                   <span style={{ fontWeight: 600, fontSize: 15, color: 'var(--mb-ink-primary)' }}>
-                    浏览器扩展持续保活（免开网页无感续期）
+                    浏览器扩展持续保活（后台无感续期）
                   </span>
                   <StatusBadge
                     label={
@@ -460,7 +460,7 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
                   <span className="mb-tag">纯本机 127.0.0.1</span>
                 </div>
                 <span className="mb-muted" style={{ fontSize: 12.5 }}>
-                  通过本机 Firefox 或 Chrome / Edge 扩展后台同源静默刷新滚动 Cookie，全程不弹网页、不触发异地/无头风控，自动加密回写本机账号。
+                  通过本机 Firefox 或 Chrome / Edge 扩展后台同源静默刷新滚动 Cookie，不触发异地/无头风控，自动加密回写本机账号。
                 </span>
               </div>
 
@@ -481,7 +481,7 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
                   onClick={() => void handleTriggerExtensionRefresh()}
                 >
                   <IconRefresh size={14} />
-                  <span>立即免开网页续期</span>
+                  <span>立即无感续期</span>
                 </button>
                 <button
                   type="button"
@@ -575,7 +575,7 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
                     disabled={busyId === 'keepalive_cfg'}
                     onChange={(e) => void handleSaveKeepalive({ enabled: e.target.checked })}
                   />
-                  <span>启用后台免开网页自动续期与 401 无感恢复（同浏览器多账号共享一次刷新全组续期）</span>
+                  <span>启用后台自动无感续期与 401 无感恢复（同浏览器多账号共享一次刷新全组续期）</span>
                 </label>
 
                 <div className="mb-row" style={{ gap: 6 }}>
@@ -622,7 +622,7 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
                     }
                   />
                   <span>
-                    智能按需联动：启动伴侣 5 秒后若扩展未在线，自动静默拉起勾选的浏览器配置（不弹 AI Studio 网页）
+                    智能按需联动：启动伴侣 5 秒后若扩展未在线，自动拉起勾选的浏览器配置并收起至任务栏
                   </span>
                 </label>
 
@@ -830,7 +830,7 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
                           </span>
                         )}
                         {acct.hasExtensionBinding ? (
-                          <span className="mb-tag mb-tag--brand" title="已绑定浏览器扩展后台免开网页持续续期">
+                          <span className="mb-tag mb-tag--brand" title="已绑定浏览器扩展后台无感持续续期">
                             无感保活{acct.ownerBrowserLabel ? ` · ${acct.ownerBrowserLabel}` : ''}
                             {siblingCount > 1 ? ` · 同组 ${siblingCount} 号共享` : ''}
                           </span>
@@ -1291,7 +1291,7 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
           </div>
           <div>
             <strong>第 3 步：</strong> 确保浏览器已登录 Google AI Studio，回到本页面点击{' '}
-            <strong>「从浏览器一键导入」</strong> 即可开启后台免开网页无感保活。
+            <strong>「从浏览器一键导入」</strong> 即可开启后台无感保活。
           </div>
           {firefoxGuidePath && (
             <div className="mb-muted" style={{ fontSize: 12, wordBreak: 'break-all' }}>
@@ -1329,7 +1329,7 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
           </div>
           <div>
             <strong>第 3 步：</strong> 确保浏览器已登录 Google AI Studio，回到本页面点击{' '}
-            <strong>「从浏览器一键导入」</strong> 即可开启后台免开网页无感保活。
+            <strong>「从浏览器一键导入」</strong> 即可开启后台无感保活。
           </div>
           {chromeGuidePath && (
             <div className="mb-muted" style={{ fontSize: 12, wordBreak: 'break-all' }}>

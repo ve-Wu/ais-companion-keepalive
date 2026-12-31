@@ -2155,7 +2155,7 @@ namespace AisCompanion {
                 return;
             }
 
-            // Case 3: manual "立即免开网页续期", periodic keepalive wake event, or 401 recovery wake event
+            // Case 3: manual "立即无感续期", periodic keepalive wake event, or 401 recovery wake event
             var requiredFamilies = new List<string>();
             var seenRequired = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (explicitFamilies != null && explicitFamilies.Count > 0) {
