@@ -317,8 +317,11 @@ namespace AisCompanion {
         public ControlRpcReply TriggerExtensionRefresh() {
             return host.ControllerTriggerExtensionRefresh();
         }
-        public ControlRpcReply TriggerExtensionImport() {
-            return host.ControllerTriggerExtensionImport();
+        public ControlRpcReply TriggerExtensionImport(string profileKey = "") {
+            return host.ControllerTriggerExtensionImport(profileKey);
+        }
+        public ControlRpcReply DeleteExtensionInstance(string instanceId) {
+            return host.ControllerDeleteExtensionInstance(instanceId);
         }
         public Dictionary<string, object> LaunchKeepaliveBrowsers(bool openAiStudioPage) {
             return host.ControllerLaunchKeepaliveBrowsers(openAiStudioPage);

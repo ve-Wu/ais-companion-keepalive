@@ -31,11 +31,28 @@ namespace AisCompanion {
             WriteIndented = false,
         };
 
+        private const uint MONITOR_DEFAULTTONEAREST = 2;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NativePoint {
+            public int X;
+            public int Y;
+        }
+
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool DestroyIcon(IntPtr hIcon);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr MonitorFromPoint(NativePoint pt, uint dwFlags);
+
+        [DllImport("shcore.dll")]
+        private static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
+
+        [DllImport("user32.dll")]
+        private static extern uint GetDpiForSystem();
 
         private readonly CompanionController controller;
         private readonly string dataDirectory;
@@ -135,9 +152,29 @@ namespace AisCompanion {
             }
         }
 
+        private int ResolveMonitorDpi(Point screenPt) {
+            try {
+                var pt = new NativePoint { X = screenPt.X, Y = screenPt.Y };
+                IntPtr hMon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+                if (hMon != IntPtr.Zero) {
+                    uint dpiX, dpiY;
+                    if (GetDpiForMonitor(hMon, 0 /* MDT_EFFECTIVE_DPI */, out dpiX, out dpiY) == 0 && dpiX >= 96) {
+                        return (int)dpiX;
+                    }
+                }
+            } catch (Exception) {}
+            try {
+                uint sysDpi = GetDpiForSystem();
+                if (sysDpi >= 96) return (int)sysDpi;
+            } catch (Exception) {}
+            return Math.Max(96, DeviceDpi);
+        }
+
         private void ApplyDpiScaledInitialBounds() {
-            float scale = Math.Max(1.0f, DeviceDpi / 96.0f);
-            Rectangle work = Screen.FromPoint(Cursor.Position).WorkingArea;
+            Point cursorPt = Cursor.Position;
+            int dpi = ResolveMonitorDpi(cursorPt);
+            float scale = Math.Max(1.0f, dpi / 96.0f);
+            Rectangle work = Screen.FromPoint(cursorPt).WorkingArea;
             int minW = Math.Min((int)Math.Round(460 * scale), Math.Max(360, work.Width - 40));
             int minH = Math.Min((int)Math.Round(560 * scale), Math.Max(420, work.Height - 40));
             MinimumSize = new Size(minW, minH);
@@ -691,9 +728,17 @@ namespace AisCompanion {
                         ForwardRpc(id, controller.TriggerExtensionRefresh());
                         break;
 
-                    case "keepalive.trigger_import":
-                        ForwardRpc(id, controller.TriggerExtensionImport());
+                    case "keepalive.trigger_import": {
+                        string profileKey = GetString(p, "profileKey", GetString(p, "profile_key", ""));
+                        ForwardRpc(id, controller.TriggerExtensionImport(profileKey));
                         break;
+                    }
+
+                    case "keepalive.delete_instance": {
+                        string instanceId = GetString(p, "instanceId", GetString(p, "instance_id", ""));
+                        ForwardRpc(id, controller.DeleteExtensionInstance(instanceId));
+                        break;
+                    }
 
                     case "keepalive.launch_browsers":
                         SendReply(id, true, controller.LaunchKeepaliveBrowsers(GetBool(p, "openAiStudioPage", false)));

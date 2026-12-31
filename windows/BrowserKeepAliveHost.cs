@@ -3,9 +3,12 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using System.Web.Script.Serialization;
+using Microsoft.Win32;
 
 namespace AisCompanion {
     public sealed class BrowserProfileInfo {
@@ -37,6 +40,28 @@ namespace AisCompanion {
         internal const string ChromeExtensionId = "fcfaijebhjnofkikoamkedmabfmmfgam";
         internal const string FirefoxExtensionId = "keepalive@ais-companion.local";
         internal const string AiStudioPgUrl = "https://aistudio.google.com/prompts/new_chat";
+
+        private const int SW_MINIMIZE = 6;
+
+        private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsIconic(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
         private static readonly string[] CoreAnchorPriority = new[] {
             "SAPISID",
@@ -162,6 +187,213 @@ namespace AisCompanion {
             return installed;
         }
 
+        private static string ReadAllTextShared(string path) {
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var reader = new StreamReader(fs, Encoding.UTF8, true)) {
+                return reader.ReadToEnd();
+            }
+        }
+
+        private static string CleanRegistryExePath(string raw) {
+            if (String.IsNullOrWhiteSpace(raw)) return null;
+            string s = raw.Trim();
+            if (s.Length >= 2 && s[0] == '"') {
+                int endQuote = s.IndexOf('"', 1);
+                if (endQuote > 1) s = s.Substring(1, endQuote - 1);
+                else s = s.Trim('"');
+            }
+            s = Environment.ExpandEnvironmentVariables(s.Trim());
+            if (!String.IsNullOrEmpty(s) && File.Exists(s)) return s;
+            return null;
+        }
+
+        private static string FindAppPathExecutable(string exeName) {
+            if (String.IsNullOrEmpty(exeName)) return null;
+            string[] subKeys = new[] {
+                @"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\" + exeName,
+                @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths\" + exeName
+            };
+            RegistryKey[] roots = new[] { Registry.CurrentUser, Registry.LocalMachine };
+            for (int r = 0; r < roots.Length; r++) {
+                for (int k = 0; k < subKeys.Length; k++) {
+                    try {
+                        using (RegistryKey key = roots[r].OpenSubKey(subKeys[k], false)) {
+                            if (key == null) continue;
+                            object defObj = key.GetValue(null);
+                            if (defObj != null) {
+                                string defPath = CleanRegistryExePath(Convert.ToString(defObj, CultureInfo.InvariantCulture));
+                                if (!String.IsNullOrEmpty(defPath)) return defPath;
+                            }
+                            object dirObj = key.GetValue("Path");
+                            if (dirObj != null) {
+                                string dirRaw = Convert.ToString(dirObj, CultureInfo.InvariantCulture);
+                                if (!String.IsNullOrWhiteSpace(dirRaw)) {
+                                    string[] parts = dirRaw.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
+                                    if (parts.Length > 0) {
+                                        string combined = CleanRegistryExePath(Path.Combine(parts[0].Trim().Trim('"'), exeName));
+                                        if (!String.IsNullOrEmpty(combined)) return combined;
+                                    }
+                                }
+                            }
+                        }
+                    } catch (Exception) {}
+                }
+            }
+            return null;
+        }
+
+        internal static string NormalizeBrowserFamily(string hintOrLabel) {
+            if (String.IsNullOrWhiteSpace(hintOrLabel)) return "";
+            string lower = hintOrLabel.Trim().ToLowerInvariant();
+            if (lower.IndexOf("firefox", StringComparison.Ordinal) >= 0) return "firefox";
+            if (lower.IndexOf("edge", StringComparison.Ordinal) >= 0 || lower.IndexOf("edg/", StringComparison.Ordinal) >= 0) return "edge";
+            if (lower.IndexOf("chrome", StringComparison.Ordinal) >= 0 || lower.IndexOf("chromium", StringComparison.Ordinal) >= 0) return "chrome";
+            return "";
+        }
+
+        private static string ProcessNameForFamily(string family) {
+            if (family == "firefox") return "firefox";
+            if (family == "edge") return "msedge";
+            if (family == "chrome") return "chrome";
+            return "";
+        }
+
+        private static string WindowClassForFamily(string family) {
+            return family == "firefox" ? "MozillaWindowClass" : "Chrome_WidgetWin_1";
+        }
+
+        private static string GetWindowClassName(IntPtr hWnd) {
+            var sb = new StringBuilder(64);
+            int len = GetClassName(hWnd, sb, sb.Capacity);
+            return len > 0 ? sb.ToString(0, len) : "";
+        }
+
+        private static HashSet<uint> CollectProcessIds(string processName) {
+            var pids = new HashSet<uint>();
+            if (String.IsNullOrEmpty(processName)) return pids;
+            Process[] procs = null;
+            try {
+                procs = Process.GetProcessesByName(processName);
+                if (procs != null) {
+                    for (int i = 0; i < procs.Length; i++) {
+                        try {
+                            if (procs[i] != null && procs[i].Id > 0) {
+                                pids.Add((uint)procs[i].Id);
+                            }
+                        } catch (Exception) {}
+                    }
+                }
+            } catch (Exception) {
+            } finally {
+                if (procs != null) {
+                    for (int i = 0; i < procs.Length; i++) {
+                        if (procs[i] != null) {
+                            try { procs[i].Dispose(); } catch (Exception) {}
+                        }
+                    }
+                }
+            }
+            return pids;
+        }
+
+        internal static bool HasOpenBrowserWindow(string browserFamily) {
+            string fam = NormalizeBrowserFamily(browserFamily);
+            if (String.IsNullOrEmpty(fam)) return false;
+            HashSet<uint> matchingPids = CollectProcessIds(ProcessNameForFamily(fam));
+            if (matchingPids.Count == 0) return false;
+
+            string expectedClass = WindowClassForFamily(fam);
+            bool found = false;
+            try {
+                EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
+                    if (!IsWindowVisible(hWnd)) return true;
+                    uint winPid;
+                    GetWindowThreadProcessId(hWnd, out winPid);
+                    if (winPid == 0 || !matchingPids.Contains(winPid)) return true;
+                    if (String.Equals(GetWindowClassName(hWnd), expectedClass, StringComparison.Ordinal)) {
+                        found = true;
+                        return false;
+                    }
+                    return true;
+                }, IntPtr.Zero);
+            } catch (Exception) {}
+            return found;
+        }
+
+        internal static List<string> GetOpenBrowserFamilies() {
+            var open = new List<string>(3);
+            string[] families = new[] { "firefox", "edge", "chrome" };
+            for (int i = 0; i < families.Length; i++) {
+                if (HasOpenBrowserWindow(families[i])) {
+                    open.Add(families[i]);
+                }
+            }
+            return open;
+        }
+
+        private static HashSet<IntPtr> SnapshotBrowserWindows(string winClass) {
+            var snapshot = new HashSet<IntPtr>();
+            if (String.IsNullOrEmpty(winClass)) return snapshot;
+            try {
+                EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
+                    if (!IsWindowVisible(hWnd)) return true;
+                    if (String.Equals(GetWindowClassName(hWnd), winClass, StringComparison.Ordinal)) {
+                        snapshot.Add(hWnd);
+                    }
+                    return true;
+                }, IntPtr.Zero);
+            } catch (Exception) {}
+            return snapshot;
+        }
+
+        private static void MinimizeNewBrowserWindows(HashSet<IntPtr> preWindows, string winClass, string procName, int holdMs) {
+            if (String.IsNullOrEmpty(winClass) || String.IsNullOrEmpty(procName)) return;
+            var knownPre = preWindows ?? new HashSet<IntPtr>();
+            var firstSeenMs = new Dictionary<IntPtr, long>();
+            var minimized = new HashSet<IntPtr>();
+            long firstMinimizedAtMs = -1;
+            int effectiveHold = holdMs < 0 ? 0 : holdMs;
+            long maxTotalMs = 14000L + effectiveHold + 1500L;
+            var sw = Stopwatch.StartNew();
+
+            while (sw.ElapsedMilliseconds < maxTotalMs) {
+                long nowMs = sw.ElapsedMilliseconds;
+                if (firstSeenMs.Count == 0 && nowMs >= 14000L) break;
+
+                HashSet<uint> pids = CollectProcessIds(procName);
+                if (pids.Count > 0) {
+                    try {
+                        EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
+                            if (knownPre.Contains(hWnd) || !IsWindowVisible(hWnd)) return true;
+                            uint winPid;
+                            GetWindowThreadProcessId(hWnd, out winPid);
+                            if (winPid == 0 || !pids.Contains(winPid)) return true;
+                            if (!String.Equals(GetWindowClassName(hWnd), winClass, StringComparison.Ordinal)) return true;
+
+                            long seenAt;
+                            if (!firstSeenMs.TryGetValue(hWnd, out seenAt)) {
+                                seenAt = nowMs;
+                                firstSeenMs[hWnd] = seenAt;
+                            }
+                            if (!minimized.Contains(hWnd) && (nowMs - seenAt) >= effectiveHold) {
+                                if (!IsIconic(hWnd)) {
+                                    ShowWindowAsync(hWnd, SW_MINIMIZE);
+                                }
+                                minimized.Add(hWnd);
+                                if (firstMinimizedAtMs < 0) firstMinimizedAtMs = nowMs;
+                            }
+                            return true;
+                        }, IntPtr.Zero);
+                    } catch (Exception) {}
+                }
+
+                if (firstMinimizedAtMs >= 0 && minimized.Count >= firstSeenMs.Count && (nowMs - firstMinimizedAtMs) >= 1000L) {
+                    break;
+                }
+                Thread.Sleep(60);
+            }
+        }
+
         internal static string FindFirefoxExecutable(out string editionLabel) {
             editionLabel = "Mozilla Firefox";
             string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
@@ -178,6 +410,17 @@ namespace AisCompanion {
                 new KeyValuePair<string, string>("Mozilla Firefox", Path.Combine(pfx86, @"Mozilla Firefox\firefox.exe")),
                 new KeyValuePair<string, string>("Mozilla Firefox", Path.Combine(local, @"Mozilla Firefox\firefox.exe"))
             };
+
+            string regFirefox = FindAppPathExecutable("firefox.exe");
+            if (!String.IsNullOrEmpty(regFirefox)) {
+                string regLabel = "Mozilla Firefox";
+                if (regFirefox.IndexOf("Developer Edition", StringComparison.OrdinalIgnoreCase) >= 0) {
+                    regLabel = "Firefox Developer Edition";
+                } else if (regFirefox.IndexOf("Nightly", StringComparison.OrdinalIgnoreCase) >= 0) {
+                    regLabel = "Firefox Nightly";
+                }
+                candidates.Add(new KeyValuePair<string, string>(regLabel, regFirefox));
+            }
 
             foreach (var kv in candidates) {
                 if (!String.IsNullOrEmpty(kv.Value) && File.Exists(kv.Value)) {
@@ -206,7 +449,7 @@ namespace AisCompanion {
             foreach (string p in paths) {
                 if (!String.IsNullOrEmpty(p) && File.Exists(p)) return p;
             }
-            return null;
+            return FindAppPathExecutable(family == "edge" ? "msedge.exe" : "chrome.exe");
         }
 
         /// <summary>
@@ -244,7 +487,7 @@ namespace AisCompanion {
                             string extJson = Path.Combine(resolvedDir, "extensions.json");
                             if (File.Exists(extJson)) {
                                 try {
-                                    string raw = File.ReadAllText(extJson, Encoding.UTF8);
+                                    string raw = ReadAllTextShared(extJson);
                                     if (raw.IndexOf(FirefoxExtensionId, StringComparison.OrdinalIgnoreCase) >= 0) hasExt = true;
                                 } catch (Exception) {}
                             }
@@ -319,7 +562,7 @@ namespace AisCompanion {
                 string localState = Path.Combine(userDataDir, "Local State");
                 if (File.Exists(localState)) {
                     try {
-                        var root = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(localState, Encoding.UTF8));
+                        var root = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(ReadAllTextShared(localState));
                         object profObj;
                         if (root != null && root.TryGetValue("profile", out profObj)) {
                             var profMap = profObj as Dictionary<string, object>;
@@ -341,12 +584,15 @@ namespace AisCompanion {
                         string fp = Path.Combine(subDir, prefFile);
                         if (!File.Exists(fp)) continue;
                         try {
-                            string raw = File.ReadAllText(fp, Encoding.UTF8);
+                            string raw = ReadAllTextShared(fp);
                             if (raw.IndexOf(ChromeExtensionId, StringComparison.OrdinalIgnoreCase) >= 0) {
                                 hasExt = true;
                                 break;
                             }
                         } catch (Exception) {}
+                    }
+                    if (!hasExt && Directory.Exists(Path.Combine(subDir, "Local Extension Settings", ChromeExtensionId))) {
+                        hasExt = true;
                     }
                     if (!hasExt && dirName != "Default") continue;
 
@@ -385,21 +631,86 @@ namespace AisCompanion {
         }
 
         /// <summary>
-        /// Launches the user-selected browser profile(s) without forcing any AI Studio web page open
-        /// when openAiStudioPage is false (so the extension starts silently in the background).
+        /// Launches the target browser profile(s) without forcing any AI Studio web page open
+        /// when openAiStudioPage is false (skipping already-open browsers, or holding a calm blank
+        /// window for 3.5 seconds before auto-minimizing).
         /// </summary>
-        internal static Dictionary<string, object> LaunchProfiles(List<string> profileKeys, bool openAiStudioPage) {
+        internal static Dictionary<string, object> LaunchProfiles(
+            List<string> profileKeys,
+            bool openAiStudioPage,
+            List<string> onlyFamilies = null
+        ) {
             var all = DiscoverProfiles(profileKeys);
             var targetKeys = new HashSet<string>(profileKeys ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
+
+            HashSet<string> onlyFamiliesSet = null;
+            List<string> onlyFamiliesOrdered = null;
+            if (onlyFamilies != null && onlyFamilies.Count > 0) {
+                onlyFamiliesSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                onlyFamiliesOrdered = new List<string>();
+                for (int i = 0; i < onlyFamilies.Count; i++) {
+                    string nf = NormalizeBrowserFamily(onlyFamilies[i]);
+                    if (!String.IsNullOrEmpty(nf) && onlyFamiliesSet.Add(nf)) {
+                        onlyFamiliesOrdered.Add(nf);
+                    }
+                }
+            }
+
+            var selectedProfiles = new List<BrowserProfileInfo>();
+            if (onlyFamiliesSet != null) {
+                var coveredFamilies = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < all.Count; i++) {
+                    BrowserProfileInfo prof = all[i];
+                    if (onlyFamiliesSet.Contains(prof.Browser) && targetKeys.Contains(prof.ProfileKey)) {
+                        selectedProfiles.Add(prof);
+                        coveredFamilies.Add(prof.Browser);
+                    }
+                }
+                for (int f = 0; f < onlyFamiliesOrdered.Count; f++) {
+                    string reqFam = onlyFamiliesOrdered[f];
+                    if (coveredFamilies.Contains(reqFam)) continue;
+                    BrowserProfileInfo fallback = null;
+                    for (int i = 0; i < all.Count; i++) {
+                        BrowserProfileInfo prof = all[i];
+                        if (!String.Equals(prof.Browser, reqFam, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (prof.ExtensionInstalled) {
+                            fallback = prof;
+                            break;
+                        }
+                        if (fallback == null && String.Equals(prof.ProfileDir, "Default", StringComparison.OrdinalIgnoreCase)) {
+                            fallback = prof;
+                        }
+                    }
+                    if (fallback != null) {
+                        selectedProfiles.Add(fallback);
+                        coveredFamilies.Add(reqFam);
+                    }
+                }
+            } else if (targetKeys.Count > 0) {
+                for (int i = 0; i < all.Count; i++) {
+                    if (targetKeys.Contains(all[i].ProfileKey)) {
+                        selectedProfiles.Add(all[i]);
+                    }
+                }
+            } else {
+                var seenFamily = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < all.Count; i++) {
+                    BrowserProfileInfo prof = all[i];
+                    if (prof.ExtensionInstalled && seenFamily.Add(prof.Browser)) {
+                        selectedProfiles.Add(prof);
+                    }
+                }
+            }
+
             var launched = new List<string>();
+            var alreadyOpen = new List<string>();
             var errors = new List<string>();
 
-            foreach (var prof in all) {
-                if (targetKeys.Count > 0) {
-                    if (!targetKeys.Contains(prof.ProfileKey)) continue;
-                } else {
-                    // Fallback: launch first installed Firefox profile if user pressed manual launch with none ticked
-                    if (prof.Browser != "firefox" || !prof.ExtensionInstalled) continue;
+            for (int i = 0; i < selectedProfiles.Count; i++) {
+                BrowserProfileInfo prof = selectedProfiles[i];
+                if (!openAiStudioPage && HasOpenBrowserWindow(prof.Browser)) {
+                    alreadyOpen.Add(prof.DisplayName);
+                    continue;
                 }
 
                 if (String.IsNullOrEmpty(prof.ExecutablePath) || !File.Exists(prof.ExecutablePath)) {
@@ -412,37 +723,50 @@ namespace AisCompanion {
                 }
 
                 try {
+                    string winClass = WindowClassForFamily(prof.Browser);
+                    string procName = ProcessNameForFamily(prof.Browser);
+                    HashSet<IntPtr> preWindows = !openAiStudioPage ? SnapshotBrowserWindows(winClass) : null;
+
                     string args;
                     if (prof.Browser == "firefox") {
-                        // Start Firefox with the chosen profile; omit URL during silent startup so no extra AI Studio tab is opened!
-                        args = "-P \"" + prof.ProfileDir + "\"";
                         if (openAiStudioPage) {
-                            args += " -new-tab \"" + AiStudioPgUrl + "\"";
+                            args = "-P \"" + prof.ProfileDir + "\" -new-tab \"" + AiStudioPgUrl + "\"";
+                        } else {
+                            args = "-P \"" + prof.ProfileDir + "\" about:blank";
                         }
                     } else {
-                        args = "--profile-directory=\"" + prof.ProfileDir + "\"";
                         if (openAiStudioPage) {
-                            args += " -- \"" + AiStudioPgUrl + "\"";
+                            args = "--profile-directory=\"" + prof.ProfileDir + "\" -- \"" + AiStudioPgUrl + "\"";
                         } else {
-                            // Chromium supports completely windowless background startup for extensions!
-                            args += " --no-startup-window";
+                            args = "--profile-directory=\"" + prof.ProfileDir + "\" --new-window about:blank";
                         }
                     }
+
                     var psi = new ProcessStartInfo(prof.ExecutablePath, args) {
                         UseShellExecute = false,
-                        CreateNoWindow = !openAiStudioPage
+                        CreateNoWindow = false,
+                        WindowStyle = ProcessWindowStyle.Normal
                     };
                     using (Process.Start(psi)) {}
                     launched.Add(prof.DisplayName);
-                    if (targetKeys.Count == 0) break;
+
+                    if (!openAiStudioPage) {
+                        HashSet<IntPtr> capturedPre = preWindows;
+                        string capturedClass = winClass;
+                        string capturedProc = procName;
+                        ThreadPool.QueueUserWorkItem(delegate {
+                            MinimizeNewBrowserWindows(capturedPre, capturedClass, capturedProc, 3500);
+                        });
+                    }
                 } catch (Exception ex) {
                     errors.Add(prof.DisplayName + ": " + ex.Message);
                 }
             }
 
             return new Dictionary<string, object> {
-                { "ok", launched.Count > 0 },
+                { "ok", launched.Count > 0 || alreadyOpen.Count > 0 },
                 { "launched", launched },
+                { "alreadyOpen", alreadyOpen },
                 { "errors", errors }
             };
         }

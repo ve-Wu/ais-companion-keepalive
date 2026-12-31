@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Mag1cFall/AIStudio2API/companion/internal/core"
 )
@@ -482,5 +483,363 @@ func TestQuota429AutoFailoverRespectsPerAccountEnabledSwitch(t *testing.T) {
 	evtMu.Unlock()
 	if gotSynced != 4 {
 		t.Fatalf("expected 4 EventExtensionCookiesSynced events across enabled+disabled accounts, got %d", gotSynced)
+	}
+}
+
+func TestExtensionSyncLiveBrowsersAndDeleteOfflineEmptyInstance(t *testing.T) {
+	svc, err := Start("127.0.0.1:0", pairingKey(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Stop()
+
+	b := svc.extBridge
+	b.SyncAccountAnchors([]KeepaliveAccountAnchor{
+		{
+			AccountID:         "acct_ff_bound",
+			DisplayName:       "ff@gmail.com",
+			SessionAnchor:     "anchor_ff",
+			OwnerInstanceID:   "br_ff_bound",
+			OwnerBrowserLabel: "Firefox 136",
+			Active:            true,
+		},
+	})
+
+	b.mu.Lock()
+	_, _ = b.touchInstanceLocked("br_ff_bound", "firefox", "Firefox 136", "1.2.1", "moz-extension://12345678-abcd-ef01-2345-6789abcdef01")
+	_, _ = b.touchInstanceLocked("br_edge_empty", "edge", "Edge 135", "1.2.1", officialChromeExtensionOrigin)
+	b.mu.Unlock()
+
+	st0 := svc.ExtensionStatus()
+	if st0.ConnectedCount != 2 {
+		t.Fatalf("expected 2 online instances initially, got %d", st0.ConnectedCount)
+	}
+	for _, inst := range st0.Instances {
+		if inst.InstanceID == "br_ff_bound" && inst.BoundAccountCount != 1 {
+			t.Fatalf("expected br_ff_bound BoundAccountCount=1, got %d", inst.BoundAccountCount)
+		}
+		if inst.InstanceID == "br_edge_empty" && inst.BoundAccountCount != 0 {
+			t.Fatalf("expected br_edge_empty BoundAccountCount=0, got %d", inst.BoundAccountCount)
+		}
+	}
+
+	// 1. Deleting an online 0-account instance must be rejected.
+	delOnline := svc.HandleControl([]byte(`{"id":"1","method":"extension.delete_instance","params":{"instance_id":"br_edge_empty"}}`))
+	if delOnline.OK || delOnline.ErrorCode != "invalid_state" {
+		t.Fatalf("expected invalid_state deleting online instance, got %#v", delOnline)
+	}
+
+	// 2. Syncing live browsers with only Firefox open must immediately mark Edge offline (no 50s TTL wait).
+	syncEdgeClosed := svc.HandleControl([]byte(`{"id":"2","method":"extension.sync_live_browsers","params":{"open_families":["firefox"]}}`))
+	if !syncEdgeClosed.OK {
+		t.Fatalf("sync_live_browsers failed: %#v", syncEdgeClosed)
+	}
+	stAfterEdgeClose := svc.ExtensionStatus()
+	for _, inst := range stAfterEdgeClose.Instances {
+		if inst.InstanceID == "br_edge_empty" && inst.Connected {
+			t.Fatalf("expected closed Edge instance to flip offline immediately")
+		}
+		if inst.InstanceID == "br_ff_bound" && !inst.Connected {
+			t.Fatalf("expected open Firefox instance to stay online")
+		}
+	}
+
+	// 3. Mark all browsers closed; bound Firefox instance still cannot be deleted even when offline.
+	b.SyncLiveBrowserFamilies(nil)
+	delBoundOffline := svc.HandleControl([]byte(`{"id":"3","method":"extension.delete_instance","params":{"instance_id":"br_ff_bound"}}`))
+	if delBoundOffline.OK || delBoundOffline.ErrorCode != "invalid_state" {
+		t.Fatalf("expected invalid_state deleting bound offline instance, got %#v", delBoundOffline)
+	}
+
+	// 4. Offline 0-account Edge instance can now be deleted cleanly.
+	delEmptyOffline := svc.HandleControl([]byte(`{"id":"4","method":"extension.delete_instance","params":{"instance_id":"br_edge_empty"}}`))
+	if !delEmptyOffline.OK {
+		t.Fatalf("expected offline 0-account instance deletion to succeed, got %#v", delEmptyOffline)
+	}
+	stAfterDel := svc.ExtensionStatus()
+	if len(stAfterDel.Instances) != 1 || stAfterDel.Instances[0].InstanceID != "br_ff_bound" {
+		t.Fatalf("expected only br_ff_bound remaining, got %#v", stAfterDel.Instances)
+	}
+
+	// 5. Superseded reloaded duplicate ghost with 0 waiters flips offline immediately when a new instance has an active waiter.
+	b.mu.Lock()
+	_, _ = b.touchInstanceLocked("br_ff_bound", "firefox", "Firefox 136", "1.2.1", "moz-extension://12345678-abcd-ef01-2345-6789abcdef01")
+	liveInst, _ := b.touchInstanceLocked("br_ff_reloaded", "firefox", "Firefox 136", "1.2.1", "moz-extension://12345678-abcd-ef01-2345-6789abcdef01")
+	liveInst.activeWaiters = 1
+	b.mu.Unlock()
+
+	stDedup := b.SyncLiveBrowserFamilies([]string{"firefox"})
+	for _, inst := range stDedup.Instances {
+		if inst.InstanceID == "br_ff_bound" && inst.Connected {
+			t.Fatalf("expected superseded 0-waiter ghost br_ff_bound to flip offline")
+		}
+		if inst.InstanceID == "br_ff_reloaded" && !inst.Connected {
+			t.Fatalf("expected active-waiter br_ff_reloaded to remain online")
+		}
+	}
+	b.mu.Lock()
+	liveInst.activeWaiters = 0
+	b.mu.Unlock()
+}
+
+func TestExtensionOwnerBrowserIsolationAndTargetedImport(t *testing.T) {
+	svc, err := Start("127.0.0.1:0", pairingKey(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Stop()
+
+	b := svc.extBridge
+	b.SyncAccountAnchors([]KeepaliveAccountAnchor{
+		{
+			AccountID:         "acct_edge_only",
+			DisplayName:       "edge-user@gmail.com",
+			SessionAnchor:     "anchor_edge_1",
+			OwnerInstanceID:   "br_edge_prev",
+			OwnerBrowserLabel: "Edge 135",
+			Active:            true,
+		},
+	})
+
+	// Only Firefox is online; Edge is closed.
+	b.mu.Lock()
+	ffInst, _ := b.touchInstanceLocked("br_ff_unrelated", "firefox", "Firefox 136", "1.2.1", "moz-extension://12345678-abcd-ef01-2345-6789abcdef01")
+	b.mu.Unlock()
+
+	// 1. RequestRefresh for an Edge-bound account MUST NOT fall back to an unrelated open Firefox instance.
+	ctxShort, cancelShort := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancelShort()
+	out, _ := b.RequestRefresh(ctxShort, "acct_edge_only", true, "test_owner_isolation")
+	if out.ok || out.errMessage != "extension_offline" {
+		t.Fatalf("expected extension_offline when owner Edge is offline, got %#v", out)
+	}
+	b.mu.Lock()
+	ffCmdCount := len(ffInst.pendingCmds)
+	b.mu.Unlock()
+	if ffCmdCount != 0 {
+		t.Fatalf("expected 0 refresh commands queued on unrelated Firefox instance, got %d", ffCmdCount)
+	}
+
+	// 2. Targeted TriggerImportAll(ctx, "edge") MUST NOT dispatch to Firefox when Edge is offline.
+	importRes, _ := b.TriggerImportAll(ctxShort, "edge")
+	if okVal, _ := importRes["ok"].(bool); okVal {
+		t.Fatalf("expected targeted Edge import to fail when only Firefox is online, got %#v", importRes)
+	}
+	b.mu.Lock()
+	ffCmdCountAfter := len(ffInst.pendingCmds)
+	b.mu.Unlock()
+	if ffCmdCountAfter != 0 {
+		t.Fatalf("expected 0 import commands queued on Firefox for Edge-targeted import, got %d", ffCmdCountAfter)
+	}
+
+	// 3. Bring a reloaded Edge instance online (different instance_id, same "edge" family) and verify targeted import & refresh match Edge.
+	b.mu.Lock()
+	edgeInst, _ := b.touchInstanceLocked("br_edge_new", "edge", "Microsoft Edge", "1.2.1", officialChromeExtensionOrigin)
+	b.mu.Unlock()
+
+	doneImport := make(chan map[string]any, 1)
+	go func() {
+		res, _ := b.TriggerImportAll(ctxShort, "edge")
+		doneImport <- res
+	}()
+
+	var dispatchedReqID string
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		b.mu.Lock()
+		if len(edgeInst.pendingCmds) > 0 {
+			cmd := edgeInst.pendingCmds[0]
+			edgeInst.pendingCmds = edgeInst.pendingCmds[1:]
+			dispatchedReqID, _ = cmd["request_id"].(string)
+		}
+		b.mu.Unlock()
+		if dispatchedReqID != "" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if dispatchedReqID == "" {
+		t.Fatalf("expected targeted import command queued on Edge instance")
+	}
+	b.finishWaiter(dispatchedReqID, extensionRefreshOutcome{ok: true, updatedCount: 2, changed: true})
+	gotImport := <-doneImport
+	if okVal, _ := gotImport["ok"].(bool); !okVal || gotImport["updated_count"] != 2 {
+		t.Fatalf("expected targeted Edge import ok with updated_count=2, got %#v", gotImport)
+	}
+	b.mu.Lock()
+	if len(ffInst.pendingCmds) != 0 {
+		b.mu.Unlock()
+		t.Fatalf("expected unrelated Firefox instance to remain untouched")
+	}
+	b.mu.Unlock()
+}
+
+type expiredWakeRecoverRuntime struct {
+	mu        sync.Mutex
+	refreshed bool
+	models    []core.ModelInfo
+}
+
+func (r *expiredWakeRecoverRuntime) Online() bool              { return true }
+func (r *expiredWakeRecoverRuntime) DeviceBound() bool         { return false }
+func (r *expiredWakeRecoverRuntime) Models() []core.ModelInfo  { return r.models }
+func (r *expiredWakeRecoverRuntime) Close()                    {}
+func (r *expiredWakeRecoverRuntime) Refresh(context.Context) (core.AccountState, error) {
+	r.mu.Lock()
+	r.refreshed = true
+	r.mu.Unlock()
+	return core.AccountOnlineReady, nil
+}
+func (r *expiredWakeRecoverRuntime) Generate(
+	_ context.Context,
+	model string,
+	_ []core.Message,
+	_ core.GenerateOptions,
+	emit func(core.StreamChunk) error,
+) (core.GenerateResult, error) {
+	r.mu.Lock()
+	ok := r.refreshed
+	r.mu.Unlock()
+	if !ok {
+		return core.GenerateResult{}, core.ErrAccountExpired
+	}
+	_ = emit(core.StreamChunk{Text: "woken-recovered:" + model})
+	return core.GenerateResult{FinishReason: "stop"}, nil
+}
+
+func TestExtensionHostWakeBrowserOn401Recovery(t *testing.T) {
+	key := pairingKey(t)
+
+	initialCookies := []core.ExtensionCookieItem{
+		{Domain: ".google.com", Name: "SAPISID", Value: "ais-wake-sapisid", Path: "/", Secure: true},
+		{Domain: ".google.com", Name: "__Secure-1PSID", Value: "ais-wake-1psid", Path: "/", Secure: true, HTTPOnly: true},
+		{Domain: ".google.com", Name: "__Secure-1PSIDTS", Value: "ais-wake-ts-old", Path: "/", Secure: true, HTTPOnly: true},
+	}
+	rotatedCookies := []core.ExtensionCookieItem{
+		{Domain: ".google.com", Name: "SAPISID", Value: "ais-wake-sapisid", Path: "/", Secure: true},
+		{Domain: ".google.com", Name: "__Secure-1PSID", Value: "ais-wake-1psid", Path: "/", Secure: true, HTTPOnly: true},
+		{Domain: ".google.com", Name: "__Secure-1PSIDTS", Value: "ais-wake-ts-new", Path: "/", Secure: true, HTTPOnly: true},
+	}
+	_, anchor, _, ok := core.NormalizeExtensionCookies(initialCookies)
+	if !ok {
+		t.Fatalf("NormalizeExtensionCookies failed")
+	}
+
+	var wakeMu sync.Mutex
+	var wakeEvents []map[string]any
+	var svcRef *Service
+
+	startedSvc, err := StartWithOptions("127.0.0.1:0", key, Options{
+		Keepalive: &KeepaliveConfig{
+			Enabled:             true,
+			SyncIntervalMinutes: 30,
+			HostWakeSupported:   true,
+		},
+		OnEvent: func(evt ControlEvent) {
+			if evt.Type != EventExtensionWakeBrowserRequested {
+				return
+			}
+			payload, _ := evt.Payload.(map[string]any)
+			wakeMu.Lock()
+			wakeEvents = append(wakeEvents, payload)
+			first := len(wakeEvents) == 1
+			s := svcRef
+			wakeMu.Unlock()
+			if !first || s == nil {
+				return
+			}
+
+			// Simulate the Windows host launching Edge and the Edge extension polling /wait then syncing rotated cookies.
+			go func(targetSvc *Service) {
+				addr := targetSvc.currentAddr()
+				waitReq := httptest.NewRequest(
+					http.MethodGet,
+					"http://"+addr+"/companion/extension/wait?instance_id=br_edge_woken&browser=edge&browser_label=Edge+135&version=1.2.1&timeout=5",
+					nil,
+				)
+				waitReq.Host = addr
+				waitReq.RemoteAddr = "127.0.0.1:54400"
+				waitReq.Header.Set("Origin", officialChromeExtensionOrigin)
+				waitRec := httptest.NewRecorder()
+				targetSvc.ServeHTTP(waitRec, waitReq)
+				if waitRec.Code != http.StatusOK {
+					return
+				}
+				var cmd map[string]any
+				_ = json.Unmarshal(waitRec.Body.Bytes(), &cmd)
+				reqID, _ := cmd["request_id"].(string)
+
+				syncBody, _ := json.Marshal(map[string]any{
+					"cookies":           rotatedCookies,
+					"reason":            "recover_401",
+					"request_id":        reqID,
+					"extension_version": "1.2.1",
+					"browser_hint":      "edge",
+					"instance_id":       "br_edge_woken",
+					"browser_label":     "Edge 135",
+				})
+				syncReq := httptest.NewRequest(http.MethodPost, "http://"+addr+"/companion/extension/sync", bytes.NewReader(syncBody))
+				syncReq.Host = addr
+				syncReq.RemoteAddr = "127.0.0.1:54401"
+				syncReq.Header.Set("Origin", officialChromeExtensionOrigin)
+				syncReq.Header.Set("Content-Type", "application/json")
+				syncRec := httptest.NewRecorder()
+				targetSvc.ServeHTTP(syncRec, syncReq)
+			}(s)
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := startedSvc
+	defer svc.Stop()
+
+	wakeMu.Lock()
+	svcRef = svc
+	wakeMu.Unlock()
+
+	svc.extBridge.mu.Lock()
+	svc.extBridge.wakeWaitTimeout = 3 * time.Second
+	svc.extBridge.wakePollInterval = 20 * time.Millisecond
+	svc.extBridge.fingerprints[anchor] = core.ComputeCookieFingerprint(initialCookies)
+	svc.extBridge.mu.Unlock()
+	svc.extBridge.SyncAccountAnchors([]KeepaliveAccountAnchor{
+		{
+			AccountID:         "acct_edge_wake",
+			DisplayName:       "wake-edge@gmail.com",
+			SessionAnchor:     anchor,
+			OwnerInstanceID:   "br_edge_closed",
+			OwnerBrowserLabel: "Edge 135",
+			Active:            true,
+		},
+	})
+
+	rt := &expiredWakeRecoverRuntime{
+		models: []core.ModelInfo{
+			{ID: "gemini-2.5-pro", DisplayName: "Gemini 2.5 Pro", OwnedBy: "google"},
+		},
+	}
+	svc.account.update.Lock()
+	svc.replaceAccountWithSlotLocked("acct_edge_wake", "wake-edge@gmail.com", 0, core.AccountOnlineReady, rt, "")
+	svc.account.update.Unlock()
+
+	res := send(t, http.MethodPost, svc.BaseURL()+"/chat/completions", key, "", "",
+		`{"model":"gemini-2.5-pro","stream":false,"messages":[{"role":"user","content":"ping"}]}`)
+	raw, _ := io.ReadAll(res.Body)
+	if res.StatusCode != http.StatusOK || !strings.Contains(string(raw), "woken-recovered:gemini-2.5-pro") {
+		t.Fatalf("expected 401 host-wake recovery to succeed with 200, got status=%d body=%s", res.StatusCode, raw)
+	}
+
+	wakeMu.Lock()
+	defer wakeMu.Unlock()
+	if len(wakeEvents) != 1 {
+		t.Fatalf("expected 1 EventExtensionWakeBrowserRequested event, got %d", len(wakeEvents))
+	}
+	if wakeEvents[0]["reason"] != "recover_401" || wakeEvents[0]["account_id"] != "acct_edge_wake" {
+		t.Fatalf("unexpected wake event payload: %#v", wakeEvents[0])
+	}
+	fams, _ := wakeEvents[0]["browser_families"].([]string)
+	if len(fams) != 1 || fams[0] != "edge" {
+		t.Fatalf("expected browser_families=[edge], got %#v", wakeEvents[0]["browser_families"])
 	}
 }

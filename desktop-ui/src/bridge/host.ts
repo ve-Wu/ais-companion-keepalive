@@ -1017,13 +1017,18 @@ class WebViewHostBridge {
   > {
     return this.call('keepalive.trigger_refresh');
   }
-  triggerExtensionImport(): Promise<
+  triggerExtensionImport(profileKey?: string): Promise<
     RpcResult<{ ok?: boolean; updated_count?: number; needs_login?: boolean; error?: string }>
   > {
-    return this.call('keepalive.trigger_import');
+    return this.call('keepalive.trigger_import', { profileKey: profileKey ?? '' });
+  }
+  deleteExtensionInstance(instanceId: string): Promise<
+    RpcResult<{ ok?: boolean; deleted_instance_id?: string }>
+  > {
+    return this.call('keepalive.delete_instance', { instanceId });
   }
   launchKeepaliveBrowsers(openAiStudioPage = false): Promise<
-    RpcResult<{ ok?: boolean; launched?: string[]; errors?: string[] }>
+    RpcResult<{ ok?: boolean; launched?: string[]; alreadyOpen?: string[]; errors?: string[] }>
   > {
     return this.call('keepalive.launch_browsers', { openAiStudioPage });
   }

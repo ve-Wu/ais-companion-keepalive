@@ -1,6 +1,11 @@
 import React, { useState } from 'react';
 import { host } from '../bridge/host';
-import type { AccountRecord, BootstrapPayload, DesktopKeepaliveSnapshot } from '../bridge/types';
+import type {
+  AccountRecord,
+  BootstrapPayload,
+  DesktopKeepaliveSnapshot,
+  ExtensionInstanceInfo,
+} from '../bridge/types';
 import {
   IconEdit,
   IconExternal,
@@ -93,13 +98,13 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
     await onRefreshAll();
   };
 
-  const handleTriggerExtensionImport = async () => {
+  const handleTriggerExtensionImport = async (profileKey?: string) => {
     if (!isRunningLike) {
       onNotify('请先在「首页」启动本地伴侣服务，再从浏览器一键导入。', 'error');
       return;
     }
-    setBusyId('ext_import');
-    const res = await host.triggerExtensionImport();
+    setBusyId(profileKey ? `ext_import:${profileKey}` : 'ext_import');
+    const res = await host.triggerExtensionImport(profileKey);
     setBusyId(null);
     if (!res.ok || res.result?.ok === false) {
       onNotify(res.result?.error || res.error || '未检测到在线扩展或浏览器尚未登录 AI Studio。', 'error');
@@ -111,6 +116,18 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
         `已从浏览器自动拆分并同步 ${res.result?.updated_count ?? 1} 个 Google 子账号。`,
       'ok'
     );
+    await onRefreshAll();
+  };
+
+  const handleDeleteOfflineInstance = async (inst: ExtensionInstanceInfo) => {
+    setBusyId(`del_inst:${inst.instance_id}`);
+    const res = await host.deleteExtensionInstance(inst.instance_id);
+    setBusyId(null);
+    if (!res.ok || res.result?.ok === false) {
+      onNotify(res.error || '移除离线扩展记录失败。', 'error');
+      return;
+    }
+    onNotify(`已移除离线的空扩展记录「${inst.browser_label || inst.browser_hint}」。`, 'brand');
     await onRefreshAll();
   };
 
@@ -157,9 +174,12 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
     const res = await host.launchKeepaliveBrowsers(false);
     setBusyId(null);
     const launched = res.result?.launched ?? [];
+    const alreadyOpen = res.result?.alreadyOpen ?? [];
     if (launched.length > 0) {
       onGleam();
       onNotify(`已静默拉起浏览器配置（不弹多余网页）：${launched.join('、')}`, 'ok');
+    } else if (alreadyOpen.length > 0) {
+      onNotify('所选浏览器已在运行中，无需重复打开新窗口。', 'brand');
     } else {
       onNotify('请先在下方勾选至少一个已安装扩展的 Firefox 或 Chrome/Edge 配置。', 'error');
     }
@@ -484,15 +504,51 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
 
             {keepalive && (keepalive.instances.length > 0 || keepalive.lastSyncMs > 0) && (
               <div className="mb-row" style={{ gap: 8, flexWrap: 'wrap', fontSize: 12 }}>
-                {keepalive.instances.map((inst) => (
-                  <span
-                    key={inst.instance_id}
-                    className={`mb-tag ${inst.connected ? 'mb-tag--brand' : ''}`}
-                  >
-                    {inst.connected ? '● ' : '○ '}
-                    {inst.browser_label || inst.browser_hint} ({inst.instance_id.slice(-6)})
-                  </span>
-                ))}
+                {keepalive.instances.map((inst) => {
+                  const canRemoveOfflineEmpty =
+                    !inst.connected && (inst.bound_account_count ?? 0) === 0;
+                  return (
+                    <span
+                      key={inst.instance_id}
+                      className={`mb-tag ${inst.connected ? 'mb-tag--brand' : ''}`}
+                      style={{ gap: 5 }}
+                      title={`实例 ID: ${inst.instance_id}`}
+                    >
+                      <span>
+                        {inst.connected ? '● ' : '○ '}
+                        {inst.browser_label || inst.browser_hint} ({inst.connected ? '在线' : '离线'})
+                      </span>
+                      {canRemoveOfflineEmpty && (
+                        <button
+                          type="button"
+                          title="移除这条离线的空扩展记录"
+                          aria-label="移除离线空扩展记录"
+                          disabled={busyId !== null}
+                          onClick={() => void handleDeleteOfflineInstance(inst)}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            width: 16,
+                            height: 16,
+                            padding: 0,
+                            marginLeft: 2,
+                            border: 'none',
+                            borderRadius: 999,
+                            background: 'transparent',
+                            color: 'inherit',
+                            opacity: busyId !== null ? 0.4 : 0.78,
+                            cursor: busyId !== null ? 'not-allowed' : 'pointer',
+                            fontSize: 13,
+                            lineHeight: 1,
+                          }}
+                        >
+                          ×
+                        </button>
+                      )}
+                    </span>
+                  );
+                })}
                 {keepalive.lastSyncMs > 0 && (
                   <span className="mb-muted">
                     最近同步：{formatTime(keepalive.lastSyncMs)}
@@ -582,12 +638,16 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
                 )}
               </div>
 
+              <div className="mb-muted" style={{ fontSize: 12, lineHeight: 1.5 }}>
+                导入或续期时若对应浏览器未运行，会自动打开空白页停留约 3.5 秒后收起至任务栏；浏览器已开启时不会重复新开窗口。
+              </div>
+
               {keepalive && keepalive.profiles.length > 0 && (
                 <div className="mb-row" style={{ gap: 10, flexWrap: 'wrap', paddingLeft: 2 }}>
                   {keepalive.profiles.map((prof) => {
                     const checked = (keepalive.autoLaunchProfileKeys ?? []).includes(prof.profileKey);
                     return (
-                      <label
+                      <div
                         key={prof.profileKey}
                         className="mb-row"
                         style={{
@@ -596,28 +656,47 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
                           padding: '4px 10px',
                           borderRadius: 999,
                           border: '1px solid var(--mb-outline-subtle, rgba(128,128,128,0.22))',
-                          cursor: 'pointer',
                         }}
                       >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          disabled={busyId === 'keepalive_cfg'}
-                          onChange={(e) => {
-                            const prev = keepalive.autoLaunchProfileKeys ?? [];
-                            const next = e.target.checked
-                              ? Array.from(new Set([...prev, prof.profileKey]))
-                              : prev.filter((k) => k !== prof.profileKey);
-                            void handleSaveKeepalive({ autoLaunchProfileKeys: next });
+                        <label
+                          className="mb-row"
+                          style={{
+                            gap: 6,
+                            cursor: busyId === 'keepalive_cfg' ? 'not-allowed' : 'pointer',
                           }}
-                        />
-                        <span>{prof.displayName}</span>
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            disabled={busyId === 'keepalive_cfg'}
+                            onChange={(e) => {
+                              const prev = keepalive.autoLaunchProfileKeys ?? [];
+                              const next = e.target.checked
+                                ? Array.from(new Set([...prev, prof.profileKey]))
+                                : prev.filter((k) => k !== prof.profileKey);
+                              void handleSaveKeepalive({ autoLaunchProfileKeys: next });
+                            }}
+                          />
+                          <span>{prof.displayName}</span>
+                          {prof.extensionInstalled && (
+                            <span className="mb-tag mb-tag--brand" style={{ fontSize: 11 }}>
+                              已装扩展
+                            </span>
+                          )}
+                        </label>
                         {prof.extensionInstalled && (
-                          <span className="mb-tag mb-tag--brand" style={{ fontSize: 11 }}>
-                            已装扩展
-                          </span>
+                          <button
+                            type="button"
+                            className="mb-btn mb-btn--ghost mb-btn--sm"
+                            style={{ height: 22, padding: '0 9px', fontSize: 11.5 }}
+                            disabled={!isRunningLike || busyId !== null}
+                            onClick={() => void handleTriggerExtensionImport(prof.profileKey)}
+                            title={`仅从「${prof.displayName}」导入已登录的 Google AI Studio 账号`}
+                          >
+                            导入此浏览器
+                          </button>
                         )}
-                      </label>
+                      </div>
                     );
                   })}
                 </div>

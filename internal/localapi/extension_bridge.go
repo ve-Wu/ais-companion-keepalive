@@ -22,15 +22,18 @@ const (
 	officialChromeExtensionOrigin = "chrome-extension://fcfaijebhjnofkikoamkedmabfmmfgam"
 	firefoxExtensionOriginPrefix  = "moz-extension://"
 
-	EventExtensionCookiesSynced  = "extension_cookies_synced"
-	EventExtensionImportAccounts = "extension_import_accounts"
-	EventExtensionStatusChanged  = "extension_status_changed"
-	EventQuotaFailoverRequested  = "quota_failover_requested"
+	EventExtensionCookiesSynced        = "extension_cookies_synced"
+	EventExtensionImportAccounts       = "extension_import_accounts"
+	EventExtensionStatusChanged        = "extension_status_changed"
+	EventExtensionWakeBrowserRequested = "extension_wake_browser_requested"
+	EventQuotaFailoverRequested        = "quota_failover_requested"
 
-	extensionInstanceOnlineTTL = 50 * time.Second
-	stage1RecoveryCooldown     = 2 * time.Minute
-	stage2RecoveryCooldown     = 5 * time.Minute
-	needsLoginCircuitDuration  = 5 * time.Minute
+	extensionInstanceOnlineTTL     = 50 * time.Second
+	defaultBrowserWakeWaitTimeout  = 16 * time.Second
+	defaultBrowserWakePollInterval = 200 * time.Millisecond
+	stage1RecoveryCooldown         = 2 * time.Minute
+	stage2RecoveryCooldown         = 5 * time.Minute
+	needsLoginCircuitDuration      = 5 * time.Minute
 )
 
 // KeepaliveAccountAnchor is synced from the Windows C# ManagedAccountVault so
@@ -73,6 +76,7 @@ type KeepaliveConfig struct {
 	Enabled             bool  `json:"enabled"`
 	SyncIntervalMinutes int   `json:"sync_interval_minutes"`
 	AutoSwitchOnQuota   *bool `json:"auto_switch_on_quota,omitempty"`
+	HostWakeSupported   bool  `json:"host_wake_supported,omitempty"`
 }
 
 func (c KeepaliveConfig) AutoSwitchEnabled() bool {
@@ -91,13 +95,14 @@ func DefaultKeepaliveConfig() KeepaliveConfig {
 }
 
 type ExtensionInstanceSnapshot struct {
-	InstanceID       string `json:"instance_id"`
-	BrowserHint      string `json:"browser_hint"`
-	BrowserLabel     string `json:"browser_label"`
-	ExtensionVersion string `json:"extension_version"`
-	Connected        bool   `json:"connected"`
-	LastSeenMs       int64  `json:"last_seen_ms"`
-	LastSyncMs       int64  `json:"last_sync_ms,omitempty"`
+	InstanceID        string `json:"instance_id"`
+	BrowserHint       string `json:"browser_hint"`
+	BrowserLabel      string `json:"browser_label"`
+	ExtensionVersion  string `json:"extension_version"`
+	Connected         bool   `json:"connected"`
+	BoundAccountCount int    `json:"bound_account_count"`
+	LastSeenMs        int64  `json:"last_seen_ms"`
+	LastSyncMs        int64  `json:"last_sync_ms,omitempty"`
 }
 
 type ExtensionBridgeStatus struct {
@@ -123,6 +128,32 @@ type extensionInstanceState struct {
 	activeWaiters    int
 	pendingCmds      []map[string]any
 	notifyCh         chan struct{}
+}
+
+func (inst *extensionInstanceState) isOnlineAt(now time.Time) bool {
+	if inst == nil {
+		return false
+	}
+	return inst.activeWaiters > 0 || (!inst.lastSeen.IsZero() && now.Sub(inst.lastSeen) <= extensionInstanceOnlineTTL)
+}
+
+func normalizeBrowserFamilyHint(hint, label string) string {
+	for _, raw := range []string{hint, label} {
+		s := strings.ToLower(strings.TrimSpace(raw))
+		if s == "" {
+			continue
+		}
+		if strings.Contains(s, "firefox") {
+			return "firefox"
+		}
+		if strings.Contains(s, "edge") || strings.Contains(s, "edg") {
+			return "edge"
+		}
+		if strings.Contains(s, "chrome") {
+			return "chrome"
+		}
+	}
+	return ""
 }
 
 type pendingRefreshWaiter struct {
@@ -152,12 +183,14 @@ type extensionBridge struct {
 	lastSyncMs      int64
 	lastSyncSummary string
 
-	recoveryMu      sync.Mutex // single-flight 401 session recovery lock
-	failoverMu      sync.Mutex // single-flight 429 quota failover lock
-	lastStage1At    map[string]time.Time
-	lastStage2At    map[string]time.Time
-	needsLoginUntil map[string]time.Time
-	keepaliveWakeCh chan struct{}
+	recoveryMu       sync.Mutex // single-flight 401 session recovery lock
+	failoverMu       sync.Mutex // single-flight 429 quota failover lock
+	lastStage1At     map[string]time.Time
+	lastStage2At     map[string]time.Time
+	needsLoginUntil  map[string]time.Time
+	keepaliveWakeCh  chan struct{}
+	wakeWaitTimeout  time.Duration
+	wakePollInterval time.Duration
 }
 
 func newExtensionBridge(svc *Service) *extensionBridge {
@@ -196,10 +229,17 @@ func (b *extensionBridge) keepaliveLoop() {
 		case <-b.keepaliveWakeCh:
 		case <-timer.C:
 			cfg := b.GetConfig()
-			if cfg.Enabled && b.IsConnected() {
-				ctx, cancel := context.WithTimeout(b.svc.lifetime, 18*time.Second)
-				_, _ = b.RequestRefresh(ctx, "", true, "periodic_silent_keepalive")
-				cancel()
+			if cfg.Enabled {
+				if cfg.HostWakeSupported {
+					wakeCtx, cancelWake := context.WithTimeout(b.svc.lifetime, 20*time.Second)
+					_ = b.requestHostBrowserWakeIfBound(wakeCtx, "", "periodic_keepalive")
+					cancelWake()
+				}
+				if b.IsConnected() {
+					ctx, cancel := context.WithTimeout(b.svc.lifetime, 18*time.Second)
+					_, _ = b.RequestRefresh(ctx, "", true, "periodic_silent_keepalive")
+					cancel()
+				}
 			}
 		}
 
@@ -238,7 +278,7 @@ func (b *extensionBridge) UpdateConfig(next KeepaliveConfig) ExtensionBridgeStat
 	}
 	next.AutoSwitchOnQuota = BoolPtr(autoSwitch)
 	intervalOrEnableChanged := b.cfg.Enabled != next.Enabled || b.cfg.SyncIntervalMinutes != next.SyncIntervalMinutes
-	changed := intervalOrEnableChanged || b.cfg.AutoSwitchEnabled() != autoSwitch
+	changed := intervalOrEnableChanged || b.cfg.AutoSwitchEnabled() != autoSwitch || b.cfg.HostWakeSupported != next.HostWakeSupported
 	b.cfg = next
 	if intervalOrEnableChanged {
 		for _, inst := range b.instances {
@@ -362,21 +402,32 @@ func (b *extensionBridge) IsConnected() bool {
 func (b *extensionBridge) Status() ExtensionBridgeStatus {
 	now := time.Now()
 	b.mu.Lock()
+	boundByInstance := make(map[string]int, len(b.instances))
+	for _, acc := range b.accounts {
+		if acc.OwnerInstanceID != "" {
+			boundByInstance[acc.OwnerInstanceID]++
+		}
+	}
 	instances := make([]ExtensionInstanceSnapshot, 0, len(b.instances))
 	connectedCount := 0
 	for _, inst := range b.instances {
-		online := inst.activeWaiters > 0 || now.Sub(inst.lastSeen) <= extensionInstanceOnlineTTL
+		online := inst.isOnlineAt(now)
 		if online {
 			connectedCount++
 		}
+		var lastSeenMs int64
+		if !inst.lastSeen.IsZero() {
+			lastSeenMs = inst.lastSeen.UnixMilli()
+		}
 		instances = append(instances, ExtensionInstanceSnapshot{
-			InstanceID:       inst.instanceID,
-			BrowserHint:      inst.browserHint,
-			BrowserLabel:     inst.browserLabel,
-			ExtensionVersion: inst.extensionVersion,
-			Connected:        online,
-			LastSeenMs:       inst.lastSeen.UnixMilli(),
-			LastSyncMs:       inst.lastSyncMs,
+			InstanceID:        inst.instanceID,
+			BrowserHint:       inst.browserHint,
+			BrowserLabel:      inst.browserLabel,
+			ExtensionVersion:  inst.extensionVersion,
+			Connected:         online,
+			BoundAccountCount: boundByInstance[inst.instanceID],
+			LastSeenMs:        lastSeenMs,
+			LastSyncMs:        inst.lastSyncMs,
 		})
 	}
 	cfg := b.cfg
@@ -395,8 +446,8 @@ func (b *extensionBridge) Status() ExtensionBridgeStatus {
 		if instances[i].Connected != instances[j].Connected {
 			return instances[i].Connected
 		}
-		iFF := instances[i].BrowserHint == "firefox"
-		jFF := instances[j].BrowserHint == "firefox"
+		iFF := normalizeBrowserFamilyHint(instances[i].BrowserHint, instances[i].BrowserLabel) == "firefox"
+		jFF := normalizeBrowserFamilyHint(instances[j].BrowserHint, instances[j].BrowserLabel) == "firefox"
 		if iFF != jFF {
 			return iFF
 		}
@@ -414,6 +465,92 @@ func (b *extensionBridge) Status() ExtensionBridgeStatus {
 		LastSyncMs:          lastSyncMs,
 		LastSyncSummary:     lastSummary,
 	}
+}
+
+// SyncLiveBrowserFamilies immediately marks extension instances whose browser
+// family has no open window offline (avoiding the 50s online TTL lag on browser
+// close) and expires superseded zero-waiter ghost instances after extension reloads.
+func (b *extensionBridge) SyncLiveBrowserFamilies(openFamilies []string) ExtensionBridgeStatus {
+	openSet := make(map[string]bool, len(openFamilies))
+	for _, f := range openFamilies {
+		norm := normalizeBrowserFamilyHint(f, "")
+		if norm == "" {
+			norm = strings.ToLower(strings.TrimSpace(f))
+		}
+		if norm != "" {
+			openSet[norm] = true
+		}
+	}
+
+	b.mu.Lock()
+	changed := false
+	countByHint := make(map[string]int, 3)
+	activeWaiterByHint := make(map[string]bool, 3)
+
+	for _, inst := range b.instances {
+		hint := normalizeBrowserFamilyHint(inst.browserHint, inst.browserLabel)
+		if hint == "" {
+			continue
+		}
+		countByHint[hint]++
+		if inst.activeWaiters > 0 {
+			activeWaiterByHint[hint] = true
+		}
+		if !openSet[hint] && inst.activeWaiters == 0 && !inst.lastSeen.IsZero() {
+			inst.lastSeen = time.Time{}
+			changed = true
+		}
+	}
+
+	for _, inst := range b.instances {
+		hint := normalizeBrowserFamilyHint(inst.browserHint, inst.browserLabel)
+		if hint != "" && countByHint[hint] >= 2 && activeWaiterByHint[hint] && inst.activeWaiters == 0 && !inst.lastSeen.IsZero() {
+			inst.lastSeen = time.Time{}
+			changed = true
+		}
+	}
+	b.mu.Unlock()
+
+	if changed {
+		b.emitStatusChanged()
+	}
+	return b.Status()
+}
+
+// DeleteOfflineEmptyInstance deletes an offline extension instance record that
+// has zero bound saved accounts.
+func (b *extensionBridge) DeleteOfflineEmptyInstance(instanceID string) (ExtensionBridgeStatus, string, string) {
+	instanceID = strings.TrimSpace(instanceID)
+	if instanceID == "" {
+		return ExtensionBridgeStatus{}, "invalid_input", "缺少扩展实例 ID。"
+	}
+
+	now := time.Now()
+	b.mu.Lock()
+	inst, exists := b.instances[instanceID]
+	if !exists {
+		b.mu.Unlock()
+		return ExtensionBridgeStatus{}, "not_found", "未找到该扩展实例记录。"
+	}
+	if inst.isOnlineAt(now) {
+		b.mu.Unlock()
+		return ExtensionBridgeStatus{}, "invalid_state", "该扩展实例当前在线，仅允许移除离线的空记录。"
+	}
+	bound := 0
+	for _, acc := range b.accounts {
+		if acc.OwnerInstanceID == instanceID {
+			bound++
+		}
+	}
+	if bound > 0 {
+		b.mu.Unlock()
+		return ExtensionBridgeStatus{}, "invalid_state", "该扩展实例仍关联已保存的账号，仅允许移除 0 账号的离线空记录。"
+	}
+	delete(b.instances, instanceID)
+	b.mu.Unlock()
+
+	b.emitStatusChanged()
+	return b.Status(), "", ""
 }
 
 func (b *extensionBridge) emitStatusChanged() {
@@ -435,9 +572,268 @@ func (b *extensionBridge) enqueueCommandLocked(inst *extensionInstanceState, cmd
 	}
 }
 
-// TriggerImportAll asks connected browser extension(s) (preferring Firefox) to
-// silently push all logged-in Google AI Studio cookie stores to the companion.
-func (b *extensionBridge) TriggerImportAll(ctx context.Context) (map[string]any, error) {
+func sortExtensionTargets(targets []*extensionInstanceState) {
+	sort.Slice(targets, func(i, j int) bool {
+		iFF := normalizeBrowserFamilyHint(targets[i].browserHint, targets[i].browserLabel) == "firefox"
+		jFF := normalizeBrowserFamilyHint(targets[j].browserHint, targets[j].browserLabel) == "firefox"
+		if iFF != jFF {
+			return iFF
+		}
+		if !targets[i].lastSeen.Equal(targets[j].lastSeen) {
+			return targets[i].lastSeen.After(targets[j].lastSeen)
+		}
+		return targets[i].instanceID < targets[j].instanceID
+	})
+}
+
+func (b *extensionBridge) accountBrowserFamilyLocked(acc KeepaliveAccountAnchor) string {
+	if fam := normalizeBrowserFamilyHint("", acc.OwnerBrowserLabel); fam != "" {
+		return fam
+	}
+	if acc.OwnerInstanceID != "" {
+		if inst, ok := b.instances[acc.OwnerInstanceID]; ok && inst != nil {
+			if fam := normalizeBrowserFamilyHint(inst.browserHint, inst.browserLabel); fam != "" {
+				return fam
+			}
+		}
+	}
+	return ""
+}
+
+func (b *extensionBridge) selectRefreshTargetsLocked(now time.Time, accountID string) []*extensionInstanceState {
+	var targets []*extensionInstanceState
+
+	if accountID != "" {
+		if acc, hasAcc := b.accounts[accountID]; hasAcc && (acc.OwnerInstanceID != "" || acc.OwnerBrowserLabel != "") {
+			if acc.OwnerInstanceID != "" {
+				if inst, ok := b.instances[acc.OwnerInstanceID]; ok && inst.isOnlineAt(now) {
+					return []*extensionInstanceState{inst}
+				}
+			}
+			if ownerFam := b.accountBrowserFamilyLocked(acc); ownerFam != "" {
+				for _, inst := range b.instances {
+					if inst.isOnlineAt(now) && normalizeBrowserFamilyHint(inst.browserHint, inst.browserLabel) == ownerFam {
+						targets = append(targets, inst)
+					}
+				}
+				sortExtensionTargets(targets)
+			}
+			return targets
+		}
+	} else {
+		hasExplicitBindings := false
+		boundInstances := make(map[string]bool)
+		requiredFamilies := make(map[string]bool)
+		for _, acc := range b.accounts {
+			if acc.OwnerInstanceID != "" || acc.OwnerBrowserLabel != "" {
+				hasExplicitBindings = true
+				if acc.OwnerInstanceID != "" {
+					boundInstances[acc.OwnerInstanceID] = true
+				}
+				if fam := b.accountBrowserFamilyLocked(acc); fam != "" {
+					requiredFamilies[fam] = true
+				}
+			}
+		}
+		if hasExplicitBindings {
+			for _, inst := range b.instances {
+				if !inst.isOnlineAt(now) {
+					continue
+				}
+				fam := normalizeBrowserFamilyHint(inst.browserHint, inst.browserLabel)
+				if boundInstances[inst.instanceID] || (fam != "" && requiredFamilies[fam]) {
+					targets = append(targets, inst)
+				}
+			}
+			sortExtensionTargets(targets)
+			return targets
+		}
+	}
+
+	for _, inst := range b.instances {
+		if inst.isOnlineAt(now) {
+			targets = append(targets, inst)
+		}
+	}
+	sortExtensionTargets(targets)
+	return targets
+}
+
+func (b *extensionBridge) hasOnlineTargetForAccount(accountID string) bool {
+	now := time.Now()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.selectRefreshTargetsLocked(now, accountID)) > 0
+}
+
+func (b *extensionBridge) areWakeTargetsOnline(accountID string, requiredFamilies []string) bool {
+	now := time.Now()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	onlineFamilies := make(map[string]bool, len(b.instances))
+	onlineInstances := make(map[string]bool, len(b.instances))
+	for _, inst := range b.instances {
+		if !inst.isOnlineAt(now) {
+			continue
+		}
+		onlineInstances[inst.instanceID] = true
+		if fam := normalizeBrowserFamilyHint(inst.browserHint, inst.browserLabel); fam != "" {
+			onlineFamilies[fam] = true
+		}
+	}
+
+	if accountID != "" {
+		acc, ok := b.accounts[accountID]
+		if !ok {
+			return false
+		}
+		if acc.OwnerInstanceID != "" && onlineInstances[acc.OwnerInstanceID] {
+			return true
+		}
+		if fam := b.accountBrowserFamilyLocked(acc); fam != "" && onlineFamilies[fam] {
+			return true
+		}
+		if len(requiredFamilies) > 0 {
+			for _, f := range requiredFamilies {
+				if !onlineFamilies[f] {
+					return false
+				}
+			}
+			return true
+		}
+		return false
+	}
+
+	if len(requiredFamilies) == 0 {
+		return len(onlineInstances) > 0
+	}
+	for _, f := range requiredFamilies {
+		if !onlineFamilies[f] {
+			return false
+		}
+	}
+	return true
+}
+
+func (b *extensionBridge) requestHostBrowserWakeIfBound(ctx context.Context, accountID string, reason string) bool {
+	if !b.GetConfig().HostWakeSupported {
+		return false
+	}
+
+	now := time.Now()
+	b.mu.Lock()
+	onlineFamilies := make(map[string]bool, len(b.instances))
+	onlineInstances := make(map[string]bool, len(b.instances))
+	for _, inst := range b.instances {
+		if !inst.isOnlineAt(now) {
+			continue
+		}
+		onlineInstances[inst.instanceID] = true
+		if fam := normalizeBrowserFamilyHint(inst.browserHint, inst.browserLabel); fam != "" {
+			onlineFamilies[fam] = true
+		}
+	}
+
+	var missingFamilies []string
+	var payload map[string]any
+
+	if accountID != "" {
+		acc, ok := b.accounts[accountID]
+		if !ok || (acc.OwnerInstanceID == "" && acc.OwnerBrowserLabel == "") {
+			b.mu.Unlock()
+			return false
+		}
+		if acc.OwnerInstanceID != "" && onlineInstances[acc.OwnerInstanceID] {
+			b.mu.Unlock()
+			return true
+		}
+		fam := b.accountBrowserFamilyLocked(acc)
+		if fam != "" && onlineFamilies[fam] {
+			b.mu.Unlock()
+			return true
+		}
+		if fam != "" {
+			missingFamilies = []string{fam}
+		}
+		payload = map[string]any{
+			"reason":              reason,
+			"account_id":          accountID,
+			"owner_instance_id":   acc.OwnerInstanceID,
+			"owner_browser_label": acc.OwnerBrowserLabel,
+			"browser_families":    missingFamilies,
+		}
+	} else {
+		seenMissing := make(map[string]bool, 3)
+		for _, id := range b.accountOrder {
+			acc := b.accounts[id]
+			if acc.OwnerInstanceID == "" && acc.OwnerBrowserLabel == "" {
+				continue
+			}
+			if acc.OwnerInstanceID != "" && onlineInstances[acc.OwnerInstanceID] {
+				continue
+			}
+			fam := b.accountBrowserFamilyLocked(acc)
+			if fam != "" && !onlineFamilies[fam] && !seenMissing[fam] {
+				seenMissing[fam] = true
+				missingFamilies = append(missingFamilies, fam)
+			}
+		}
+		if len(missingFamilies) == 0 {
+			b.mu.Unlock()
+			return false
+		}
+		payload = map[string]any{
+			"reason":           reason,
+			"browser_families": missingFamilies,
+		}
+	}
+
+	timeout := b.wakeWaitTimeout
+	if timeout <= 0 {
+		timeout = defaultBrowserWakeWaitTimeout
+	}
+	pollInterval := b.wakePollInterval
+	if pollInterval <= 0 {
+		pollInterval = defaultBrowserWakePollInterval
+	}
+	b.mu.Unlock()
+
+	b.svc.emitEvent(ControlEvent{
+		Type:        EventExtensionWakeBrowserRequested,
+		TimestampMs: time.Now().UnixMilli(),
+		Payload:     payload,
+	})
+
+	waitCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	ticker := time.NewTicker(pollInterval)
+	defer ticker.Stop()
+
+	for {
+		if b.areWakeTargetsOnline(accountID, missingFamilies) {
+			return true
+		}
+		select {
+		case <-waitCtx.Done():
+			return b.areWakeTargetsOnline(accountID, missingFamilies)
+		case <-b.svc.lifetime.Done():
+			return false
+		case <-ticker.C:
+		}
+	}
+}
+
+// TriggerImportAll asks connected browser extension(s) (preferring Firefox, or
+// filtering strictly to preferredBrowserHint when specified) to silently push
+// all logged-in Google AI Studio cookie stores to the companion.
+func (b *extensionBridge) TriggerImportAll(ctx context.Context, preferredBrowserHint ...string) (map[string]any, error) {
+	rawPref := ""
+	if len(preferredBrowserHint) > 0 {
+		rawPref = strings.TrimSpace(preferredBrowserHint[0])
+	}
+	targetFamily := normalizeBrowserFamilyHint(rawPref, "")
+
 	reqID := newExtensionRequestID()
 	waiter := &pendingRefreshWaiter{doneCh: make(chan extensionRefreshOutcome, 1)}
 
@@ -445,21 +841,35 @@ func (b *extensionBridge) TriggerImportAll(ctx context.Context) (map[string]any,
 	b.mu.Lock()
 	var targets []*extensionInstanceState
 	for _, inst := range b.instances {
-		if inst.activeWaiters > 0 || now.Sub(inst.lastSeen) <= extensionInstanceOnlineTTL {
-			targets = append(targets, inst)
+		if !inst.isOnlineAt(now) {
+			continue
 		}
+		if rawPref != "" {
+			if inst.instanceID == rawPref {
+				targets = append(targets, inst)
+				continue
+			}
+			if targetFamily == "" || normalizeBrowserFamilyHint(inst.browserHint, inst.browserLabel) != targetFamily {
+				continue
+			}
+		}
+		targets = append(targets, inst)
 	}
-	sort.Slice(targets, func(i, j int) bool {
-		return (targets[i].browserHint == "firefox") && (targets[j].browserHint != "firefox")
-	})
+	sortExtensionTargets(targets)
 	if len(targets) == 0 {
 		b.mu.Unlock()
+		if rawPref != "" {
+			return map[string]any{
+				"ok":    false,
+				"error": "未检测到对应浏览器的在线保活扩展，请确认该浏览器已安装并启用保活扩展。",
+			}, nil
+		}
 		return map[string]any{
 			"ok":    false,
 			"error": "未检测到在线的 Firefox 或 Chrome/Edge 保活扩展，请先打开已安装扩展的浏览器。",
 		}, nil
 	}
-	// Dispatch to primary connected browser (Firefox preferred)
+	// Dispatch to primary matching connected browser
 	primary := targets[0]
 	b.waiters[reqID] = waiter
 	b.enqueueCommandLocked(primary, map[string]any{
@@ -492,9 +902,9 @@ func (b *extensionBridge) TriggerImportAll(ctx context.Context) (map[string]any,
 	}
 }
 
-// RequestRefresh dispatches a zero-tab silent refresh command to the owner
-// browser instance (or connected Firefox/Chrome instances if unbound) and waits
-// for the extension to push updated cookies or report needs_login.
+// RequestRefresh dispatches a zero-tab silent refresh command strictly to the
+// owner browser instance/family when bound (or connected Firefox/Chrome
+// instances only when unbound) and waits for updated cookies or needs_login.
 func (b *extensionBridge) RequestRefresh(
 	ctx context.Context,
 	accountID string,
@@ -506,28 +916,7 @@ func (b *extensionBridge) RequestRefresh(
 
 	now := time.Now()
 	b.mu.Lock()
-	ownerIID := ""
-	if accountID != "" {
-		if acc, ok := b.accounts[accountID]; ok {
-			ownerIID = acc.OwnerInstanceID
-		}
-	}
-	var targets []*extensionInstanceState
-	if ownerIID != "" {
-		if inst, ok := b.instances[ownerIID]; ok && (inst.activeWaiters > 0 || now.Sub(inst.lastSeen) <= extensionInstanceOnlineTTL) {
-			targets = append(targets, inst)
-		}
-	}
-	if len(targets) == 0 {
-		for _, inst := range b.instances {
-			if inst.activeWaiters > 0 || now.Sub(inst.lastSeen) <= extensionInstanceOnlineTTL {
-				targets = append(targets, inst)
-			}
-		}
-		sort.Slice(targets, func(i, j int) bool {
-			return (targets[i].browserHint == "firefox") && (targets[j].browserHint != "firefox")
-		})
-	}
+	targets := b.selectRefreshTargetsLocked(now, accountID)
 	if len(targets) == 0 {
 		b.mu.Unlock()
 		return extensionRefreshOutcome{ok: false, errMessage: "extension_offline"}, nil
@@ -565,9 +954,6 @@ func (s *Service) tryRecoverExpiredSession(ctx context.Context, bound *accountBi
 		return false
 	}
 	b := s.extBridge
-	if !b.IsConnected() {
-		return false
-	}
 
 	b.recoveryMu.Lock()
 	defer b.recoveryMu.Unlock()
@@ -584,6 +970,19 @@ func (s *Service) tryRecoverExpiredSession(ctx context.Context, bound *accountBi
 	canStage1 := now.Sub(b.lastStage1At[acctID]) >= stage1RecoveryCooldown
 	canStage2 := now.Sub(b.lastStage2At[acctID]) >= stage2RecoveryCooldown
 	b.mu.Unlock()
+
+	if !canStage1 && !canStage2 {
+		return false
+	}
+
+	if !b.hasOnlineTargetForAccount(acctID) {
+		if b.GetConfig().HostWakeSupported {
+			_ = b.requestHostBrowserWakeIfBound(ctx, acctID, "recover_401")
+		}
+		if !b.hasOnlineTargetForAccount(acctID) {
+			return false
+		}
+	}
 
 	// Stage 1: Zero Google network traffic - pull latest cookies already present in Firefox/Chrome CookieStore.
 	if canStage1 {
@@ -762,7 +1161,7 @@ func (b *extensionBridge) touchInstanceLocked(instanceID, browserHint, browserLa
 		}
 		b.instances[instanceID] = inst
 	} else {
-		wasOnline = inst.activeWaiters > 0 || now.Sub(inst.lastSeen) <= extensionInstanceOnlineTTL
+		wasOnline = inst.isOnlineAt(now)
 		if inst.callerOrigin != "" && callerOrigin != "" && inst.callerOrigin != callerOrigin {
 			// Prevent cross-extension instance_id hijacking
 			return nil, false

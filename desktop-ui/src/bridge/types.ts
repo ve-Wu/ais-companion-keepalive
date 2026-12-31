@@ -227,6 +227,7 @@ export interface ExtensionInstanceInfo {
   browser_label: string;
   extension_version: string;
   connected: boolean;
+  bound_account_count?: number;
   last_seen_ms: number;
   last_sync_ms?: number;
 }
